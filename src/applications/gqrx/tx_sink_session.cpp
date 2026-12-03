@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <cmath>
 #include <exception>
+#include <limits>
 #include <memory>
 #include <string>
 
@@ -36,6 +37,41 @@ public:
     double set_sample_rate(double rate) override
     {
         return d_sink->set_sample_rate(rate);
+    }
+
+    bool frequency_supported(double frequency_hz,
+                             double &tolerance_hz,
+                             std::string &error) override
+    {
+        const osmosdr::freq_range_t range = d_sink->get_freq_range();
+        if (range.empty())
+        {
+            error = "TX device reported an empty frequency range";
+            return false;
+        }
+
+        const double epsilon =
+            std::numeric_limits<double>::epsilon() *
+            std::max(1.0, std::abs(frequency_hz)) * 16.0;
+
+        for (const osmosdr::range_t &entry : range)
+        {
+            if (frequency_hz + epsilon < entry.start() ||
+                frequency_hz - epsilon > entry.stop())
+                continue;
+
+            // A zero step means the backend advertises continuous tuning.
+            // Keep a one-hertz readback allowance for such devices; otherwise
+            // accept at most half one advertised tuning step.
+            tolerance_hz = entry.step() > 0.0
+                ? std::max(1.0, entry.step() / 2.0 + epsilon)
+                : std::max(1.0, epsilon);
+            error.clear();
+            return true;
+        }
+
+        error = "requested TX frequency is outside the advertised device range";
+        return false;
     }
 
     double set_center_frequency(double frequency_hz) override
@@ -242,11 +278,30 @@ tx_sink_session::acquire_result tx_sink_session::acquire(
                 std::string("actual TX sample rate is unusable: ") +
                 validation_error, error);
 
+        double frequency_tolerance_hz = 0.0;
+        std::string frequency_error;
+        if (!d_device->frequency_supported(
+                settings.frequency_hz,
+                frequency_tolerance_hz,
+                frequency_error))
+            return fail_after_open(
+                frequency_error.empty()
+                    ? "requested TX frequency is unsupported"
+                    : frequency_error,
+                error);
+
         d_applied.frequency_hz =
             d_device->set_center_frequency(settings.frequency_hz);
         if (!finite_positive(d_applied.frequency_hz))
             return fail_after_open(
                 "TX device returned an invalid center frequency", error);
+        if (!std::isfinite(frequency_tolerance_hz) ||
+            frequency_tolerance_hz < 0.0 ||
+            std::abs(d_applied.frequency_hz - settings.frequency_hz) >
+                frequency_tolerance_hz)
+            return fail_after_open(
+                "TX device tuned outside the allowed frequency tolerance",
+                error);
 
         std::string gain_error;
         if (!d_device->set_manual_gain(gain_error))

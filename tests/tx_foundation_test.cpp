@@ -549,6 +549,7 @@ struct fake_sink_state
     enum class failure {
         none,
         sample_rate_throw,
+        frequency_range,
         frequency_throw,
         manual_gain,
         gain_limits,
@@ -558,11 +559,13 @@ struct fake_sink_state
     failure fail = failure::none;
     double actual_sample_rate = 1920000.0;
     double actual_frequency = 144500000.0;
+    double frequency_tolerance_hz = 10.0;
     double minimum_gain_db = -10.0;
     double maximum_gain_db = 40.0;
     double applied_gain_db = 0.0;
     unsigned int open_calls = 0;
     unsigned int sample_rate_calls = 0;
+    unsigned int frequency_range_calls = 0;
     unsigned int frequency_calls = 0;
     unsigned int manual_gain_calls = 0;
     unsigned int gain_limits_calls = 0;
@@ -584,6 +587,21 @@ public:
         if (d_state.fail == fake_sink_state::failure::sample_rate_throw)
             throw std::runtime_error("sample-rate failure");
         return d_state.actual_sample_rate;
+    }
+
+    bool frequency_supported(double,
+                             double &tolerance_hz,
+                             std::string &error) override
+    {
+        ++d_state.frequency_range_calls;
+        if (d_state.fail == fake_sink_state::failure::frequency_range)
+        {
+            error = "frequency unsupported";
+            return false;
+        }
+        tolerance_hz = d_state.frequency_tolerance_hz;
+        error.clear();
+        return true;
     }
 
     double set_center_frequency(double) override
@@ -707,6 +725,7 @@ static void test_sink_session_success()
     TEST_CHECK(state.opened_descriptor == "hackrf=abcdef");
     TEST_CHECK(state.open_calls == 1U);
     TEST_CHECK(state.sample_rate_calls == 1U);
+    TEST_CHECK(state.frequency_range_calls == 1U);
     TEST_CHECK(state.frequency_calls == 1U);
     TEST_CHECK(state.manual_gain_calls == 1U);
     TEST_CHECK(state.gain_limits_calls == 1U);
@@ -826,6 +845,7 @@ static void test_sink_session_configuration_failures()
 {
     for (auto failure : {
              fake_sink_state::failure::sample_rate_throw,
+             fake_sink_state::failure::frequency_range,
              fake_sink_state::failure::frequency_throw,
              fake_sink_state::failure::manual_gain,
              fake_sink_state::failure::gain_limits,
@@ -857,6 +877,23 @@ static void test_sink_session_configuration_failures()
             tx_sink_session::acquire_result::uncertain);
         TEST_CHECK(error.find("actual TX sample rate") != std::string::npos);
         TEST_CHECK(!session.owns_device());
+    }
+
+    {
+        fake_sink_state state;
+        state.actual_frequency = 145000000.0;
+        state.frequency_tolerance_hz = 10.0;
+        fake_sink_factory factory(state);
+        tx_sink_session session(factory);
+        std::string error;
+        TEST_CHECK(session.acquire(
+            "hackrf=abcdef", valid_tx_settings(), error) ==
+            tx_sink_session::acquire_result::uncertain);
+        TEST_CHECK(error.find("frequency tolerance") != std::string::npos);
+        TEST_CHECK(!session.owns_device());
+        TEST_CHECK(state.frequency_range_calls == 1U);
+        TEST_CHECK(state.frequency_calls == 1U);
+        TEST_CHECK(state.manual_gain_calls == 0U);
     }
 
     {

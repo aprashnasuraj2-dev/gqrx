@@ -30,6 +30,9 @@ public:
     virtual ~tx_sink_device() {}
 
     virtual double set_sample_rate(double rate) = 0;
+    virtual bool frequency_supported(double frequency_hz,
+                                     double &tolerance_hz,
+                                     std::string &error) = 0;
     virtual double set_center_frequency(double frequency_hz) = 0;
     virtual bool set_manual_gain(std::string &error) = 0;
     virtual bool gain_limits(double &minimum_db,
