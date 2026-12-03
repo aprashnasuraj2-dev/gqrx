@@ -449,6 +449,13 @@ MainWindow::MainWindow(const QString& cfgfile, bool edit_conf, QWidget *parent) 
 
 MainWindow::~MainWindow()
 {
+    // Destruction must not re-enter TX slots from queued worker completions or
+    // remote socket disconnects after ownership objects begin disappearing.
+    if (remote)
+        disconnect(remote, nullptr, this, nullptr);
+    if (d_tx_worker)
+        disconnect(d_tx_worker, nullptr, this, nullptr);
+
     // Restore/dekey hardware before the receiver and TX dependencies are
     // destroyed. Shutdown may wait on the audio backend, but this is outside
     // the PTT RF-off path.
