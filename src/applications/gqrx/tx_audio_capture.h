@@ -93,11 +93,19 @@ public:
                 std::string &error) override;
     void detach() override;
 
+protected:
+    // Scheduler hooks are virtual only so failure-path tests can inject
+    // deterministic GNU Radio start/stop exceptions.
+    virtual void start_graph();
+    virtual void stop_graph();
+    virtual void wait_graph();
+
 private:
     gr::top_block_sptr d_top;
     gr::basic_block_sptr d_source;
     tx_audio_router_sptr d_router;
     bool d_running;
+    bool d_cleanup_pending;
 };
 
 #endif // TX_AUDIO_CAPTURE_H

@@ -94,7 +94,8 @@ tx_audio_capture::tx_audio_capture()
     : d_top(),
       d_source(),
       d_router(make_tx_audio_router()),
-      d_running(false)
+      d_running(false),
+      d_cleanup_pending(false)
 {
 }
 
@@ -111,6 +112,20 @@ bool tx_audio_capture::start(const std::string &device,
     if (d_running)
         return true;
 
+    // A previous start/stop failure may have left scheduler side effects.
+    // Retry cleanup before replacing the retained graph with a new one.
+    if (d_cleanup_pending)
+    {
+        std::string cleanup_error;
+        if (!stop(cleanup_error))
+        {
+            error = "previous TX microphone capture cleanup is still incomplete";
+            if (!cleanup_error.empty())
+                error += ": " + cleanup_error;
+            return false;
+        }
+    }
+
     bool start_attempted = false;
     try
     {
@@ -125,8 +140,9 @@ bool tx_audio_capture::start(const std::string &device,
         // so failure cleanup does not drop the last graph reference while a
         // capture scheduler could still be live.
         start_attempted = true;
-        d_top->start();
+        start_graph();
         d_running = true;
+        d_cleanup_pending = false;
         return true;
     }
     catch (const std::exception &exception)
@@ -143,21 +159,30 @@ bool tx_audio_capture::start(const std::string &device,
     {
         try
         {
-            d_top->stop();
-            d_top->wait();
+            stop_graph();
+            wait_graph();
+            d_cleanup_pending = false;
         }
         catch (const std::exception &exception)
         {
             error += std::string("; capture cleanup failed: ") +
                      exception.what();
+            // start() may already have created scheduler side effects. Keep
+            // the graph and source alive so stop() can retry instead of
+            // destroying objects that may still be referenced by a worker.
+            d_cleanup_pending = true;
+            return false;
         }
         catch (...)
         {
             error += "; capture cleanup failed with a non-standard exception";
+            d_cleanup_pending = true;
+            return false;
         }
     }
 
     d_running = false;
+    d_cleanup_pending = false;
     d_source.reset();
     d_top.reset();
     return false;
@@ -171,18 +196,20 @@ bool tx_audio_capture::stop(std::string &error)
     if (!d_top)
     {
         d_running = false;
+        d_cleanup_pending = false;
         d_source.reset();
         return true;
     }
 
     try
     {
-        if (d_running)
+        if (d_running || d_cleanup_pending)
         {
-            d_top->stop();
-            d_top->wait();
+            stop_graph();
+            wait_graph();
         }
         d_running = false;
+        d_cleanup_pending = false;
         d_source.reset();
         d_top.reset();
         return true;
@@ -197,7 +224,25 @@ bool tx_audio_capture::stop(std::string &error)
         error = "TX microphone capture stop failed with a non-standard exception";
     }
 
+    // Retain the graph after an uncertain stop so shutdown or a later start
+    // can retry stop()/wait() before replacing the scheduler-owned objects.
+    d_cleanup_pending = true;
     return false;
+}
+
+void tx_audio_capture::start_graph()
+{
+    d_top->start();
+}
+
+void tx_audio_capture::stop_graph()
+{
+    d_top->stop();
+}
+
+void tx_audio_capture::wait_graph()
+{
+    d_top->wait();
 }
 
 bool tx_audio_capture::running() const

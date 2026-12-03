@@ -22,6 +22,7 @@
 #include "test_check.h"
 
 #include <chrono>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -102,6 +103,66 @@ void test_persistent_null_capture()
 #endif
 }
 
+#if defined(__linux__)
+class injected_failure_capture : public tx_audio_capture
+{
+public:
+    int start_calls = 0;
+    int stop_calls = 0;
+    int wait_calls = 0;
+
+protected:
+    void start_graph() override
+    {
+        ++start_calls;
+        if (start_calls == 1)
+            throw std::runtime_error("synthetic capture start failure");
+    }
+
+    void stop_graph() override
+    {
+        ++stop_calls;
+        if (stop_calls == 1)
+            throw std::runtime_error("synthetic capture cleanup failure");
+    }
+
+    void wait_graph() override
+    {
+        ++wait_calls;
+    }
+};
+
+void test_failed_start_retains_graph_until_cleanup_retry()
+{
+    injected_failure_capture capture;
+    std::string error;
+
+    TEST_CHECK(!capture.start("null", error));
+    TEST_CHECK(error.find("synthetic capture start failure") != std::string::npos);
+    TEST_CHECK(error.find("synthetic capture cleanup failure") != std::string::npos);
+    TEST_CHECK(!capture.running());
+    TEST_CHECK(capture.start_calls == 1);
+    TEST_CHECK(capture.stop_calls == 1);
+    TEST_CHECK(capture.wait_calls == 0);
+
+    const auto epoch = make_tx_audio_epoch_state(64U, 8U);
+    TEST_CHECK(!capture.attach(epoch, error));
+    TEST_CHECK(error.find("not running") != std::string::npos);
+
+    // A new start must first retry cleanup of the retained uncertain graph.
+    TEST_CHECK(capture.start("null", error));
+    TEST_CHECK(capture.start_calls == 2);
+    TEST_CHECK(capture.stop_calls == 2);
+    TEST_CHECK(capture.wait_calls == 1);
+    TEST_CHECK(capture.running());
+
+    TEST_CHECK(capture.stop(error));
+    TEST_CHECK(capture.stop_calls == 3);
+    TEST_CHECK(capture.wait_calls == 2);
+    TEST_CHECK(!capture.running());
+}
+#endif
+
 void test_capture_requires_running_backend()
 {
     tx_audio_capture capture;
@@ -118,6 +179,9 @@ int main()
 {
     test_router_epoch_isolation();
     test_persistent_null_capture();
+#if defined(__linux__)
+    test_failed_start_retains_graph_until_cleanup_retry();
+#endif
     test_capture_requires_running_backend();
     return 0;
 }
