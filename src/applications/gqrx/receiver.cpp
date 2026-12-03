@@ -227,7 +227,6 @@ void receiver::set_input_device(const std::string device)
     try
     {
         src = osmosdr::source::make(device);
-        input_devstr = device;
     }
     catch (std::exception &x)
     {
@@ -255,6 +254,10 @@ void receiver::set_input_device(const std::string device)
     {
         throw std::runtime_error(error);
     }
+
+    // The descriptor represents a fully configured live RX source, not just
+    // a source factory that happened to return an object.
+    input_devstr = device;
 }
 
 
