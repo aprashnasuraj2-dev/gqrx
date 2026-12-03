@@ -115,6 +115,15 @@ public:
     bool key(tx_transition::owner_id owner);
     bool unkey(tx_transition::owner_id owner);
 
+    /**
+     * Terminal shutdown cleanup. This does not recover RX or change the
+     * transition state; callers must not reuse the runtime afterwards.
+     *
+     * RF graph abort/release is deliberately separate from microphone-device
+     * teardown so an audio backend cannot delay the first RF-off attempt.
+     */
+    bool shutdown_tx_resources(std::string &error);
+
     tx_transition::state state() const;
     tx_transition::owner_id owner() const;
     const std::string &last_error() const;

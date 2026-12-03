@@ -37,7 +37,10 @@ tx_worker::tx_worker(receiver *rx, QObject *parent)
 
 tx_worker::~tx_worker()
 {
+    // Keep the first RF-off attempt ahead of microphone teardown even if an
+    // orderly requestShutdown() was skipped or previously faulted.
     std::string ignored;
+    d_runtime.shutdown_tx_resources(ignored);
     d_capture.stop(ignored);
 }
 
@@ -203,6 +206,18 @@ void tx_worker::requestShutdown()
         error = d_runtime.last_error().empty()
             ? "TX runtime is not in a recoverable RX state during shutdown"
             : d_runtime.last_error();
+    }
+
+    // Whether the orderly transition succeeded or the runtime was already in
+    // sticky FAULT, make the terminal RF graph/sink cleanup attempt before any
+    // potentially blocking microphone backend teardown.
+    std::string tx_cleanup_error;
+    if (!d_runtime.shutdown_tx_resources(tx_cleanup_error))
+    {
+        ok = false;
+        if (!error.empty())
+            error += "; ";
+        error += tx_cleanup_error;
     }
 
     std::string capture_error;

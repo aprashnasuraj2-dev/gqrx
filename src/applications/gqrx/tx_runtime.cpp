@@ -102,6 +102,36 @@ bool tx_runtime::unkey(tx_transition::owner_id owner)
     return d_transition.unkey(owner);
 }
 
+bool tx_runtime::shutdown_tx_resources(std::string &error)
+{
+    error.clear();
+
+    // Detach the finite software epoch first. This is a non-blocking pointer
+    // swap and prevents new microphone samples from entering a graph that is
+    // being stopped.
+    d_audio.detach();
+
+    std::string abort_error;
+    if (!d_graph.abort(abort_error))
+    {
+        error = abort_error.empty()
+            ? "TX graph abort failed during shutdown"
+            : abort_error;
+        return false;
+    }
+
+    if (d_graph.running())
+    {
+        error = "TX graph remains running after shutdown abort";
+        return false;
+    }
+
+    d_graph.release();
+    d_sink.release();
+    d_epoch.reset();
+    return true;
+}
+
 tx_transition::state tx_runtime::state() const
 {
     return d_transition.current_state();

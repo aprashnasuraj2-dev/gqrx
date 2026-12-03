@@ -527,6 +527,34 @@ void test_successful_key_unkey()
     TEST_CHECK(rx.start_calls == 1U);
 }
 
+void test_terminal_shutdown_releases_tx_before_audio_backend()
+{
+    fake_rx rx;
+    fake_sink_factory factory;
+    tx_sink_session sink(factory);
+    fake_audio_feed audio;
+    tx_runtime runtime(rx, sink, audio);
+    configure(runtime);
+
+    TEST_CHECK(runtime.key(71U));
+    TEST_CHECK(runtime.state() == tx_transition::state::tx);
+    TEST_CHECK(sink.owns_device());
+    TEST_CHECK(audio.attached);
+    TEST_CHECK(!rx.owned);
+
+    std::string error;
+    TEST_CHECK(runtime.shutdown_tx_resources(error));
+    TEST_CHECK(error.empty());
+    TEST_CHECK(!sink.owns_device());
+    TEST_CHECK(!audio.attached);
+
+    // This API is terminal by contract: it intentionally does not pretend RX
+    // was restored or rewrite the transition controller's ownership state.
+    TEST_CHECK(runtime.state() == tx_transition::state::tx);
+    TEST_CHECK(runtime.owner() == 71U);
+    TEST_CHECK(!rx.owned);
+}
+
 void test_prefill_timeout_recovers_rx()
 {
     fake_rx rx;
@@ -674,6 +702,7 @@ int main()
     test_preroll_detaches_on_pre_acquisition_rx_failure();
     test_preroll_detaches_on_pre_acquisition_rx_exception();
     test_successful_key_unkey();
+    test_terminal_shutdown_releases_tx_before_audio_backend();
     test_prefill_timeout_recovers_rx();
     test_unsupported_descriptor_is_preflight_only();
     test_sink_not_opened_recovers_rx();
