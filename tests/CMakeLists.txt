@@ -1,5 +1,12 @@
-add_executable(gqrx_tx_foundation_test tx_foundation_test.cpp)
-target_include_directories(gqrx_tx_foundation_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_executable(gqrx_tx_foundation_test
+    tx_foundation_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/applications/gqrx/tx_device_descriptor.cpp
+)
+target_include_directories(gqrx_tx_foundation_test PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+    ${GNURADIO_OSMOSDR_INCLUDE_DIRS}
+)
+target_link_libraries(gqrx_tx_foundation_test PRIVATE ${GNURADIO_OSMOSDR_LIBRARIES})
 if(Qt6_FOUND)
     set_property(TARGET gqrx_tx_foundation_test PROPERTY CXX_STANDARD 17)
 else()
