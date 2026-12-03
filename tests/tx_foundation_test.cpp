@@ -15,11 +15,13 @@ static void test_queue()
     bounded_sample_queue<int> q(4);
     const int a[] = {1, 2, 3};
     q.push(a, 3);
+    assert(q.total_pushed() == 3);
     int out[8] = {};
     assert(q.pop(out, 2) == 2 && out[0] == 1 && out[1] == 2);
 
     const int b[] = {4, 5, 6, 7};
     q.push(b, 4);
+    assert(q.total_pushed() == 7);
     assert(q.size() == 4 && q.dropped() == 1);
     assert(q.pop(out, 8) == 4);
     const int expected[] = {4, 5, 6, 7};
@@ -28,6 +30,7 @@ static void test_queue()
     const int oversized[] = {10, 11, 12, 13, 14};
     q.resize(3);
     q.push(oversized, 5);
+    assert(q.total_pushed() == 12);
     assert(q.pop(out, 8) == 3);
     const int newest[] = {12, 13, 14};
     assert(std::equal(out, out + 3, newest));
@@ -94,6 +97,7 @@ static void test_queue_wakeup_and_concurrency()
     q.wake_all();
     consumer.join();
     assert(ordering_ok.load());
+    assert(q.total_pushed() == 200000);
     assert(consumed.load() + q.dropped() == 200000);
 
     bounded_sample_queue<int> empty(8);

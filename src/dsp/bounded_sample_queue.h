@@ -39,7 +39,8 @@ public:
         d_storage(capacity),
         d_head(0),
         d_size(0),
-        d_dropped(0)
+        d_dropped(0),
+        d_total_pushed(0)
     {
         if (capacity == 0)
             throw std::invalid_argument("bounded_sample_queue capacity must be non-zero");
@@ -61,6 +62,12 @@ public:
     {
         std::lock_guard<std::mutex> lock(d_mutex);
         return d_dropped;
+    }
+
+    std::uint64_t total_pushed() const
+    {
+        std::lock_guard<std::mutex> lock(d_mutex);
+        return d_total_pushed;
     }
 
     void clear()
@@ -106,6 +113,7 @@ public:
         {
             std::lock_guard<std::mutex> lock(d_mutex);
             const std::size_t cap = d_storage.size();
+            d_total_pushed += count;
 
             if (count >= cap)
             {
@@ -206,6 +214,7 @@ private:
     std::size_t d_head;
     std::size_t d_size;
     std::uint64_t d_dropped;
+    std::uint64_t d_total_pushed;
 };
 
 #endif // BOUNDED_SAMPLE_QUEUE_H
