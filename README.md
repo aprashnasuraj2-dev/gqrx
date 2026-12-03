@@ -60,7 +60,7 @@ deliberately limited set of gr-osmosdr device identities:
 - single-channel UHD devices selected by a stable serial number or network
   address; an explicit UHD subdevice selection is preserved
 - HackRF devices selected by a serial-number suffix
-- PlutoSDR through SoapySDR when selected by a stable URI, hostname or serial
+- PlutoSDR through SoapySDR when selected by a backend-honored URI or hostname
 
 Transmit is fail-closed and opt-in. Multi-channel UHD descriptors are rejected
 rather than guessing a channel mapping. In **Configure I/O Devices**, enable

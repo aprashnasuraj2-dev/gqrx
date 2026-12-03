@@ -42,6 +42,11 @@ static void test_device_identity()
     TEST_CHECK(tx_device_identity::classify(
         {{"soapy", "0"}, {"driver", "PlutoSDR"}, {"hostname", "pluto.local"}}, reason) == backend::soapy_pluto);
     TEST_CHECK(tx_device_identity::classify(
+        {{"soapy", "0"}, {"driver", "plutosdr"}, {"serial", "ABC"}}, reason) == backend::unsupported);
+    TEST_CHECK(reason == "PlutoSDR has no backend-honored URI or hostname selector");
+    TEST_CHECK(tx_device_identity::classify(
+        {{"soapy", "0"}, {"driver", "plutosdr"}, {"hw_serial", "ABC"}}, reason) == backend::unsupported);
+    TEST_CHECK(tx_device_identity::classify(
         {{"soapy", "0"}, {"driver", "plutosdr"}}, reason) == backend::unsupported);
     TEST_CHECK(tx_device_identity::classify(
         {{"soapy", "0"}, {"driver", "rtlsdr"}, {"serial", "1"}}, reason) == backend::unsupported);
@@ -89,7 +94,9 @@ static void test_device_identity()
 
     TEST_CHECK(tx_device_identity::normalize(
         {{"soapy", "7"}, {"driver", "PlutoSDR"}, {"uri", "usb:1.2.3"},
-         {"hostname", "pluto.local"}, {"label", "PlutoSDR #7"}, {"bufferLength", "32768"}},
+         {"hostname", "pluto.local"}, {"serial", "metadata-only"},
+         {"hw_serial", "metadata-only"}, {"label", "PlutoSDR #7"},
+         {"bufferLength", "32768"}},
         normalized, reason) == backend::soapy_pluto);
     TEST_CHECK(normalized == (std::map<std::string, std::string>{
         {"driver", "plutosdr"}, {"hostname", "pluto.local"}, {"soapy", ""}, {"uri", "usb:1.2.3"}}));
@@ -149,6 +156,8 @@ static void test_device_descriptor()
              std::string("rtl=0"),
              std::string("hackrf=0"),
              std::string("soapy=0,driver=plutosdr"),
+             std::string("soapy=0,driver=plutosdr,serial=ABC"),
+             std::string("soapy=0,driver=plutosdr,hw_serial=ABC"),
              std::string("rtl=0,hackrf=abcdef"),
              std::string("file=capture.cfile,uhd=0,serial=ABC123")})
     {

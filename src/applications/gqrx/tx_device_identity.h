@@ -106,13 +106,16 @@ public:
                 return backend::unsupported;
             }
 
-            if (has_value(args, "uri") || has_value(args, "hostname") ||
-                has_value(args, "serial") || has_value(args, "hw_serial"))
+            // SoapyPlutoSDR's registry actually filters discovery by URI or
+            // hostname. serial/hw_serial are metadata, not proven selectors
+            // for Device::make(), so serial-only descriptors could otherwise
+            // reopen a default Pluto.
+            if (has_value(args, "uri") || has_value(args, "hostname"))
             {
                 reason.clear();
                 return backend::soapy_pluto;
             }
-            reason = "PlutoSDR has no stable URI, hostname or serial selector";
+            reason = "PlutoSDR has no backend-honored URI or hostname selector";
             return backend::unsupported;
         }
 
@@ -150,8 +153,7 @@ public:
             normalized["driver"] = "plutosdr";
             copy_if_present(args, normalized, "uri");
             copy_if_present(args, normalized, "hostname");
-            copy_if_present(args, normalized, "serial");
-            copy_if_present(args, normalized, "hw_serial");
+            // Do not serialize discovery metadata as if it selected hardware.
             break;
 
         case backend::unsupported:

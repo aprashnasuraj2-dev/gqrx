@@ -116,7 +116,7 @@ Transmit safety notes:
    arming switch that resets to off whenever a configuration is loaded.
  - Supported initial device identities are fail-closed: single-channel UHD with
    stable serial/address (preserving an explicit subdevice), HackRF with stable
-   serial suffix, and Soapy PlutoSDR with stable URI/hostname/serial.
+   serial suffix, and Soapy PlutoSDR with a backend-honored URI/hostname.
  - The remote protocol does not advertise a generic TX frequency/power range in
    \\dump_state because the usable TX range and RF power are device-dependent and
    are not proven until the transmit sink is opened/configured.
