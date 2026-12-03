@@ -150,3 +150,24 @@ else()
 endif()
 
 add_test(NAME gqrx_tx_runtime_test COMMAND gqrx_tx_runtime_test)
+
+
+add_executable(gqrx_tx_audio_capture_test
+    tx_audio_capture_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/applications/gqrx/tx_audio_capture.cpp
+    ${CMAKE_SOURCE_DIR}/src/dsp/tx_audio_epoch.cpp
+)
+target_include_directories(gqrx_tx_audio_capture_test PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+)
+target_link_libraries(gqrx_tx_audio_capture_test PRIVATE
+    gnuradio::gnuradio-audio
+    gnuradio::gnuradio-blocks
+)
+if(Qt6_FOUND)
+    set_property(TARGET gqrx_tx_audio_capture_test PROPERTY CXX_STANDARD 17)
+else()
+    set_property(TARGET gqrx_tx_audio_capture_test PROPERTY CXX_STANDARD 14)
+endif()
+
+add_test(NAME gqrx_tx_audio_capture_test COMMAND gqrx_tx_audio_capture_test)
