@@ -199,6 +199,9 @@ MainWindow::MainWindow(const QString& cfgfile, bool edit_conf, QWidget *parent) 
     // the same PTT control as the dock button.
     auto *ptt_shortcut =
         new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Space), this);
+    // PTT is a deliberate toggle; keyboard auto-repeat must not oscillate
+    // hardware ownership while a key is held down.
+    ptt_shortcut->setAutoRepeat(false);
     QObject::connect(ptt_shortcut, &QShortcut::activated,
                      uiDockTx, &DockTxCtl::togglePtt);
 
