@@ -315,6 +315,31 @@ void test_release_queued_behind_key_transition()
     TEST_CHECK(socket.readAll() == QByteArray("RPRT 1\nRPRT 0\n"));
     TEST_CHECK(!request.seen);
 
+    // A sticky ownership fault is not equivalent to an ordinary rejected key:
+    // hardware/RF state may be uncertain, so the queued release must fail too.
+    request = request_state();
+    TEST_CHECK(socket.write("T 1\n") == 4);
+    TEST_CHECK(socket.flush());
+    TEST_CHECK(spin_until([&]() { return request.seen; }));
+    const quint64 faulted_key_request = request.request_id;
+
+    request = request_state();
+    TEST_CHECK(socket.write("T 0\n") == 4);
+    TEST_CHECK(socket.flush());
+    for (int i = 0; i < 20; ++i)
+    {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+        QThread::msleep(1);
+    }
+    TEST_CHECK(!request.seen);
+
+    remote.setTxFault(true);
+    remote.completePtt(
+        faulted_key_request, false, false, QStringLiteral("synthetic ownership fault"));
+    TEST_CHECK(spin_until([&]() { return socket.bytesAvailable() >= 14; }));
+    TEST_CHECK(socket.readAll() == QByteArray("RPRT 1\nRPRT 1\n"));
+    TEST_CHECK(!request.seen);
+
     socket.disconnectFromHost();
     spin_until([&]() {
         return socket.state() == QAbstractSocket::UnconnectedState;

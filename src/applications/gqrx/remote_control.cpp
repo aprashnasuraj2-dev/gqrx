@@ -262,13 +262,17 @@ void RemoteControl::completePtt(quint64 request_id,
                 return;
             }
 
-            // If keying failed, the requested release is already satisfied.
+            // An ordinary key rejection leaves RX ownership intact, so
+            // the queued release is already satisfied. A sticky ownership
+            // fault is different: RF state can be uncertain, therefore the
+            // release must not be reported as successful.
             const pending_ptt release = queued->second;
             pending_ptt_requests.erase(queued);
             if (release.socket &&
                 release.socket->state() == QAbstractSocket::ConnectedState)
             {
-                release.socket->write("RPRT 0\n");
+                release.socket->write(
+                    tx_fault ? "RPRT 1\n" : "RPRT 0\n");
             }
             tx_transition_busy = false;
             tx_active = false;

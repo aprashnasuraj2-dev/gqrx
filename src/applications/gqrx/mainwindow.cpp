@@ -1559,10 +1559,10 @@ void MainWindow::onTxTransitionFinished(quint64 owner,
     if (!remote_owner)
         d_tx_gui_release_pending = false;
     d_tx_remote_request_id = 0U;
-    if (remote_owner && request_id != 0U)
-        remote->completePtt(request_id, false, false, error);
     d_tx_fault = true;
     remote->setTxFault(true);
+    if (remote_owner && request_id != 0U)
+        remote->completePtt(request_id, false, false, error);
     uiDockTx->setActive(false);
     const QString message = error.isEmpty()
         ? tr("RX/TX ownership fault; restart Gqrx")
