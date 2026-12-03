@@ -246,6 +246,36 @@ void test_deferred_owner_aware_ptt()
     }));
 }
 
+void test_stop_server_disconnect_is_nonreentrant()
+{
+    RemoteControl remote;
+    const quint16 port = reserve_port();
+    remote.setPort(port);
+    remote.setHosts(QStringList() << "127.0.0.1");
+    remote.start_server();
+
+    int owner_loss_count = 0;
+    QObject::connect(
+        &remote,
+        &RemoteControl::pttOwnerDisconnected,
+        [&](quint64 owner) {
+            TEST_CHECK(owner != 0U);
+            ++owner_loss_count;
+        });
+
+    QTcpSocket socket;
+    connect_client(socket, port);
+
+    // stop_server() itself owns this teardown. A synchronous disconnected()
+    // signal from close() must not re-enter socketDisconnect(), mutate the set
+    // being iterated, or publish the same owner loss twice.
+    remote.stop_server();
+    TEST_CHECK(spin_until([&]() {
+        return socket.state() == QAbstractSocket::UnconnectedState;
+    }));
+    TEST_CHECK(owner_loss_count == 1);
+}
+
 void test_disconnect_while_key_pending_reports_owner()
 {
     RemoteControl remote;
@@ -423,6 +453,7 @@ int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
     test_deferred_owner_aware_ptt();
+    test_stop_server_disconnect_is_nonreentrant();
     test_disconnect_while_key_pending_reports_owner();
     test_release_queued_behind_key_transition();
     return 0;

@@ -659,8 +659,12 @@ static void test_operation_exceptions()
         TEST_CHECK(!transition.key(1));
         TEST_CHECK(transition.current_state() == tx_transition::state::rx);
         TEST_CHECK(transition.owner() == tx_transition::no_owner);
-        TEST_CHECK(operations.count(fake_ops::op::stop_tx) == 1);
-        TEST_CHECK(operations.count(fake_ops::op::release_tx) == 1);
+        // start_tx threw after setting tx_running, so scheduler/RF state is
+        // uncertain. The safe cleanup primitive is abort_tx(), not the
+        // ordinary finite-drain stop_tx() path.
+        TEST_CHECK(operations.count(fake_ops::op::stop_tx) == 0U);
+        TEST_CHECK(operations.count(fake_ops::op::abort_tx) == 1U);
+        TEST_CHECK(operations.count(fake_ops::op::release_tx) == 1U);
         TEST_CHECK(operations.rx_owned && operations.rx_running);
         TEST_CHECK(!operations.tx_owned && !operations.tx_running);
         invariant(operations);

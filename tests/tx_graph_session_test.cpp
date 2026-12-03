@@ -156,7 +156,7 @@ static void test_build_contract()
 
 static void test_microphone_gain_is_applied()
 {
-    std::vector<float> input(1024U, 0.0f);
+    std::vector<float> input(4096U, 0.0f);
     const double pi = 3.141592653589793238462643383279502884;
     for (std::size_t i = 0; i < input.size(); ++i)
         input[i] = 0.8f * std::sin(
@@ -175,23 +175,24 @@ static void test_microphone_gain_is_applied()
     TEST_CHECK(!out_full.empty());
     TEST_CHECK(out_full.size() == out_half.size());
 
-    auto swing = [](const std::vector<gr_complex> &samples) {
-        double minimum = 1.0e9;
-        double maximum = -1.0e9;
-        for (const auto &sample : samples)
-        {
-            const double value = static_cast<double>(sample.real());
-            minimum = std::min(minimum, value);
-            maximum = std::max(maximum, value);
-        }
-        return maximum - minimum;
-    };
+    // AM contains a DC carrier. Peak-to-peak over the complete finite graph is
+    // dominated by resampler startup/tail transients that do not scale with
+    // microphone gain. Measure the 1 kHz modulation component in a steady-state
+    // window instead; power scales with gain squared, so amplitude is sqrt().
+    const std::size_t start = 2500U;
+    const std::size_t count = 3000U;
+    TEST_CHECK(out_full.size() >= start + count);
+    TEST_CHECK(out_half.size() >= start + count);
 
-    const double full_swing = swing(out_full);
-    const double half_swing = swing(out_half);
-    TEST_CHECK(full_swing > 0.0);
-    TEST_CHECK(half_swing > 0.0);
-    const double ratio = half_swing / full_swing;
+    const double full_power =
+        tone_power(out_full, 96000.0, 1000.0, start, count);
+    const double half_power =
+        tone_power(out_half, 96000.0, 1000.0, start, count);
+    TEST_CHECK(full_power > 0.0);
+    TEST_CHECK(half_power > 0.0);
+
+    const double ratio = std::sqrt(half_power / full_power);
+    std::cout << "mic_gain_amplitude_ratio=" << ratio << "\n";
     TEST_CHECK(ratio > 0.45 && ratio < 0.55);
 }
 

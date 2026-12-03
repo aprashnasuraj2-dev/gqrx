@@ -85,17 +85,29 @@ void RemoteControl::start_server()
 /*! \brief Stop the server. */
 void RemoteControl::stop_server()
 {
-    for (auto sock : rc_sockets)
+    // QAbstractSocket::close() may emit disconnected() synchronously in this
+    // thread. socketDisconnect() erases from rc_sockets, so iterating the live
+    // set while closing sockets is undefined behavior. Move ownership out of
+    // the callback-visible containers first and disconnect the socket slots
+    // before close; owner loss is emitted exactly once here.
+    const auto sockets = rc_sockets;
+    rc_sockets.clear();
+
+    for (auto sock : sockets)
     {
         const auto owner_it = rc_ptt_owners.find(sock);
         if (owner_it != rc_ptt_owners.end())
-            emit pttOwnerDisconnected(owner_it->second);
+        {
+            const quint64 owner = owner_it->second;
+            rc_ptt_owners.erase(owner_it);
+            emit pttOwnerDisconnected(owner);
+        }
 
+        QObject::disconnect(sock, nullptr, this, nullptr);
         sock->close();
         sock->deleteLater();
     }
 
-    rc_sockets.clear();
     rc_ptt_owners.clear();
 
     // An undispatched release is only a promise to follow an in-flight key.
