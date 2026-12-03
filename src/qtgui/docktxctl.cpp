@@ -1,0 +1,225 @@
+/* -*- c++ -*- */
+/*
+ * Gqrx SDR: Software defined radio receiver powered by GNU Radio and Qt
+ *           https://gqrx.dk/
+ */
+#include "qtgui/docktxctl.h"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QFormLayout>
+#include <QLabel>
+#include <QLineEdit>
+#include <QPushButton>
+#include <QSignalBlocker>
+#include <QSlider>
+#include <QVBoxLayout>
+#include <QWidget>
+
+DockTxCtl::DockTxCtl(QWidget *parent)
+    : QDockWidget(tr("Transmit"), parent),
+      d_supported(false),
+      d_busy(false),
+      d_active(false),
+      d_capability_reason(tr("TX capability has not been qualified")),
+      d_enabled(new QCheckBox(tr("Enable transmit"))),
+      d_mode(new QComboBox()),
+      d_mic_gain(new QSlider(Qt::Horizontal)),
+      d_tx_gain(new QSlider(Qt::Horizontal)),
+      d_audio_device(new QLineEdit()),
+      d_ptt(new QPushButton(tr("PTT"))),
+      d_status(new QLabel())
+{
+    d_mode->addItem(tr("AM"));
+    d_mode->addItem(tr("USB"));
+    d_mode->addItem(tr("LSB"));
+    d_mode->addItem(tr("NFM"));
+    d_mode->setCurrentIndex(3);
+
+    d_mic_gain->setRange(0, 100);
+    d_mic_gain->setValue(50);
+    d_tx_gain->setRange(0, 100);
+    d_tx_gain->setValue(25);
+
+    d_audio_device->setPlaceholderText(
+        tr("Default GNU Radio input device"));
+
+    d_ptt->setCheckable(true);
+    d_ptt->setMinimumHeight(36);
+
+    auto *form = new QFormLayout();
+    form->addRow(tr("Mode"), d_mode);
+    form->addRow(tr("Microphone gain"), d_mic_gain);
+    form->addRow(tr("TX gain"), d_tx_gain);
+    form->addRow(tr("Microphone device"), d_audio_device);
+
+    auto *layout = new QVBoxLayout();
+    layout->addWidget(d_enabled);
+    layout->addLayout(form);
+    layout->addWidget(d_ptt);
+    layout->addWidget(d_status);
+
+    auto *container = new QWidget(this);
+    container->setLayout(layout);
+    setWidget(container);
+
+    connect(d_enabled, &QCheckBox::toggled, this,
+            [this](bool enabled) {
+                refreshControls();
+                emit enabledChanged(enabled);
+            });
+    connect(d_ptt, &QPushButton::toggled, this,
+            [this](bool keyed) {
+                if (d_busy || !d_supported || !d_enabled->isChecked())
+                {
+                    QSignalBlocker blocker(d_ptt);
+                    d_ptt->setChecked(d_active);
+                    return;
+                }
+                emit pttRequested(keyed);
+            });
+
+    refreshControls();
+}
+
+void DockTxCtl::readSettings(QSettings *settings)
+{
+    if (!settings)
+        return;
+
+    QSignalBlocker enabled_blocker(d_enabled);
+    QSignalBlocker ptt_blocker(d_ptt);
+
+    d_enabled->setChecked(settings->value("tx/enabled", false).toBool());
+
+    int mode = settings->value("tx/mode", 3).toInt();
+    if (mode < 0 || mode >= d_mode->count())
+        mode = 3;
+    d_mode->setCurrentIndex(mode);
+
+    const double mic =
+        settings->value("tx/mic_gain", 0.5).toDouble();
+    const double gain =
+        settings->value("tx/gain", 0.25).toDouble();
+    d_mic_gain->setValue(
+        qBound(0, static_cast<int>(mic * 100.0 + 0.5), 100));
+    d_tx_gain->setValue(
+        qBound(0, static_cast<int>(gain * 100.0 + 0.5), 100));
+
+    d_audio_device->setText(
+        settings->value("tx/audio_device", "").toString());
+
+    d_active = false;
+    d_ptt->setChecked(false);
+    refreshControls();
+}
+
+void DockTxCtl::saveSettings(QSettings *settings) const
+{
+    if (!settings)
+        return;
+
+    settings->setValue("tx/enabled", d_enabled->isChecked());
+    settings->setValue("tx/mode", d_mode->currentIndex());
+    settings->setValue("tx/mic_gain", micGain());
+    settings->setValue("tx/gain", txGain());
+
+    if (d_audio_device->text().isEmpty())
+        settings->remove("tx/audio_device");
+    else
+        settings->setValue("tx/audio_device", d_audio_device->text());
+}
+
+bool DockTxCtl::txEnabled() const
+{
+    return d_enabled->isChecked();
+}
+
+int DockTxCtl::mode() const
+{
+    return d_mode->currentIndex();
+}
+
+double DockTxCtl::micGain() const
+{
+    return static_cast<double>(d_mic_gain->value()) / 100.0;
+}
+
+double DockTxCtl::txGain() const
+{
+    return static_cast<double>(d_tx_gain->value()) / 100.0;
+}
+
+QString DockTxCtl::audioDevice() const
+{
+    return d_audio_device->text();
+}
+
+void DockTxCtl::setCapability(bool supported, const QString &reason)
+{
+    d_supported = supported;
+    d_capability_reason = reason;
+
+    if (!d_supported)
+    {
+        d_active = false;
+        QSignalBlocker blocker(d_ptt);
+        d_ptt->setChecked(false);
+    }
+    refreshControls();
+}
+
+void DockTxCtl::setBusy(bool busy)
+{
+    d_busy = busy;
+    refreshControls();
+}
+
+void DockTxCtl::setActive(bool active)
+{
+    d_active = active;
+    {
+        QSignalBlocker blocker(d_ptt);
+        d_ptt->setChecked(active);
+    }
+    d_ptt->setText(active ? tr("PTT — TRANSMITTING") : tr("PTT"));
+    refreshControls();
+}
+
+void DockTxCtl::setStatus(const QString &status)
+{
+    d_status->setText(status);
+}
+
+void DockTxCtl::togglePtt()
+{
+    if (d_busy || !d_supported || !d_enabled->isChecked())
+        return;
+    d_ptt->setChecked(!d_ptt->isChecked());
+}
+
+void DockTxCtl::refreshControls()
+{
+    d_enabled->setEnabled(d_supported && !d_busy && !d_active);
+
+    const bool configurable =
+        d_supported && d_enabled->isChecked() && !d_busy && !d_active;
+    d_mode->setEnabled(configurable);
+    d_mic_gain->setEnabled(configurable);
+    d_tx_gain->setEnabled(configurable);
+    d_audio_device->setEnabled(configurable);
+
+    d_ptt->setEnabled(
+        d_supported && d_enabled->isChecked() && !d_busy);
+
+    if (!d_supported)
+        d_status->setText(d_capability_reason);
+    else if (d_busy)
+        d_status->setText(tr("Switching RX/TX ownership…"));
+    else if (d_active)
+        d_status->setText(tr("Transmit active"));
+    else if (!d_enabled->isChecked())
+        d_status->setText(tr("TX disabled"));
+    else
+        d_status->setText(tr("Ready"));
+}
