@@ -98,6 +98,7 @@ public:
 
     bool gain_limits(double &minimum_db,
                      double &maximum_db,
+                     double &readback_tolerance_db,
                      std::string &error) override
     {
         const osmosdr::gain_range_t range = d_sink->get_gain_range();
@@ -109,12 +110,24 @@ public:
 
         minimum_db = range.start();
         maximum_db = range.stop();
+        const double step_db = range.step();
         if (!std::isfinite(minimum_db) || !std::isfinite(maximum_db) ||
-            maximum_db < minimum_db)
+            maximum_db < minimum_db || !std::isfinite(step_db) ||
+            step_db < 0.0)
         {
             error = "TX device reported an invalid gain range";
             return false;
         }
+
+        // A discrete backend may quantize to the nearest advertised step.
+        // Continuous ranges (step=0) still get a tiny numeric allowance.
+        const double epsilon =
+            1.0e-9 * std::max(1.0,
+                              std::max(std::abs(minimum_db),
+                                       std::abs(maximum_db)));
+        readback_tolerance_db = step_db > 0.0
+            ? std::max(1.0e-6, step_db / 2.0 + epsilon)
+            : std::max(1.0e-6, epsilon);
 
         error.clear();
         return true;
@@ -318,11 +331,20 @@ tx_sink_session::acquire_result tx_sink_session::acquire(
 
         double minimum_db = 0.0;
         double maximum_db = 0.0;
-        if (!d_device->gain_limits(minimum_db, maximum_db, gain_error))
+        double gain_tolerance_db = 0.0;
+        if (!d_device->gain_limits(minimum_db,
+                                   maximum_db,
+                                   gain_tolerance_db,
+                                   gain_error))
             return fail_after_open(
                 gain_error.empty()
                     ? "failed to read TX gain limits"
                     : gain_error,
+                error);
+
+        if (!std::isfinite(gain_tolerance_db) || gain_tolerance_db < 0.0)
+            return fail_after_open(
+                "TX device reported an invalid gain readback tolerance",
                 error);
 
         double requested_gain_db = 0.0;
@@ -333,14 +355,17 @@ tx_sink_session::acquire_result tx_sink_session::acquire(
                 "failed to map normalized TX gain to device range", error);
 
         d_applied.gain_db = d_device->set_gain(requested_gain_db);
-        const double tolerance =
-            1.0e-9 * std::max(1.0, std::max(std::abs(minimum_db),
-                                            std::abs(maximum_db)));
         if (!std::isfinite(d_applied.gain_db) ||
-            d_applied.gain_db < minimum_db - tolerance ||
-            d_applied.gain_db > maximum_db + tolerance)
+            d_applied.gain_db < minimum_db - gain_tolerance_db ||
+            d_applied.gain_db > maximum_db + gain_tolerance_db)
             return fail_after_open(
                 "TX device returned gain outside its advertised range", error);
+
+        if (std::abs(d_applied.gain_db - requested_gain_db) >
+            gain_tolerance_db)
+            return fail_after_open(
+                "TX device did not apply the requested gain within tolerance",
+                error);
     }
     catch (const std::exception &exception)
     {

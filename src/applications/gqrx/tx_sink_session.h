@@ -42,6 +42,7 @@ public:
     virtual bool set_manual_gain(std::string &error) = 0;
     virtual bool gain_limits(double &minimum_db,
                              double &maximum_db,
+                             double &readback_tolerance_db,
                              std::string &error) = 0;
     virtual double set_gain(double gain_db) = 0;
 };

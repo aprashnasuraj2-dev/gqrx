@@ -627,6 +627,8 @@ struct fake_sink_state
     double frequency_tolerance_hz = 10.0;
     double minimum_gain_db = -10.0;
     double maximum_gain_db = 40.0;
+    double gain_tolerance_db = 0.5;
+    double gain_readback_offset_db = 0.0;
     double applied_gain_db = 0.0;
     unsigned int open_calls = 0;
     unsigned int sample_rate_calls = 0;
@@ -697,6 +699,7 @@ public:
 
     bool gain_limits(double &minimum_db,
                      double &maximum_db,
+                     double &readback_tolerance_db,
                      std::string &error) override
     {
         ++d_state.gain_limits_calls;
@@ -707,6 +710,7 @@ public:
         }
         minimum_db = d_state.minimum_gain_db;
         maximum_db = d_state.maximum_gain_db;
+        readback_tolerance_db = d_state.gain_tolerance_db;
         error.clear();
         return true;
     }
@@ -716,7 +720,8 @@ public:
         ++d_state.gain_calls;
         if (d_state.fail == fake_sink_state::failure::gain_throw)
             throw std::runtime_error("gain failure");
-        d_state.applied_gain_db = gain_db;
+        d_state.applied_gain_db =
+            gain_db + d_state.gain_readback_offset_db;
         return d_state.applied_gain_db;
     }
 
@@ -981,6 +986,37 @@ static void test_sink_session_configuration_failures()
             "hackrf=abcdef", valid_tx_settings(), error) ==
             tx_sink_session::acquire_result::uncertain);
         TEST_CHECK(error.find("gain") != std::string::npos);
+        TEST_CHECK(!session.owns_device());
+    }
+
+    {
+        // A small quantization error within the advertised step is accepted.
+        fake_sink_state state;
+        state.gain_tolerance_db = 0.5;
+        state.gain_readback_offset_db = 0.4;
+        fake_sink_factory factory(state);
+        tx_sink_session session(factory);
+        std::string error;
+        TEST_CHECK(session.acquire(
+            "hackrf=abcdef", valid_tx_settings(), error) ==
+            tx_sink_session::acquire_result::acquired);
+        TEST_CHECK(error.empty());
+        session.release();
+    }
+
+    {
+        // An in-range but materially wrong readback is not safe: a backend
+        // that ignored a low-gain request could otherwise transmit too hot.
+        fake_sink_state state;
+        state.gain_tolerance_db = 0.5;
+        state.gain_readback_offset_db = 10.0;
+        fake_sink_factory factory(state);
+        tx_sink_session session(factory);
+        std::string error;
+        TEST_CHECK(session.acquire(
+            "hackrf=abcdef", valid_tx_settings(), error) ==
+            tx_sink_session::acquire_result::uncertain);
+        TEST_CHECK(error.find("requested gain") != std::string::npos);
         TEST_CHECK(!session.owns_device());
     }
 }
