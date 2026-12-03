@@ -65,7 +65,8 @@ deliberately limited set of gr-osmosdr device identities:
 Transmit is fail-closed and opt-in. Multi-channel UHD descriptors are rejected
 rather than guessing a channel mapping. In **Configure I/O Devices**, enable
 **Allow TX for this input device** for the current profile. The Transmit dock
-then provides a separate **Enable transmit** arming switch. RX-only,
+then provides a separate **Enable transmit** arming switch. This arm is
+session-only and resets to off whenever a configuration is loaded. RX-only,
 ambiguous, discovery-only and unstable device descriptors do not expose TX.
 
 PTT is available from the Transmit dock, **Ctrl+Space**, and the Hamlib-compatible

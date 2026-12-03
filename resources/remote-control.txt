@@ -112,7 +112,8 @@ Reply:
 
 Transmit safety notes:
  - TX is disabled by default. The current input profile must explicitly allow TX
-   in Configure I/O Devices, and the Transmit dock has a separate arming switch.
+   in Configure I/O Devices, and the Transmit dock has a separate session-only
+   arming switch that resets to off whenever a configuration is loaded.
  - Supported initial device identities are fail-closed: single-channel UHD with
    stable serial/address (preserving an explicit subdevice), HackRF with stable
    serial suffix, and Soapy PlutoSDR with stable URI/hostname/serial.

@@ -113,7 +113,9 @@ void DockTxCtl::readSettings(QSettings *settings)
     QSignalBlocker enabled_blocker(d_enabled);
     QSignalBlocker ptt_blocker(d_ptt);
 
-    d_enabled->setChecked(settings->value("tx/enabled", false).toBool());
+    // Arming is intentionally session-only. A saved configuration may allow
+    // TX for this input profile, but loading it must never silently re-arm RF.
+    d_enabled->setChecked(false);
 
     int mode = settings->value("tx/mode", 3).toInt();
     if (mode < 0 || mode >= d_mode->count())
@@ -142,7 +144,9 @@ void DockTxCtl::saveSettings(QSettings *settings) const
     if (!settings)
         return;
 
-    settings->setValue("tx/enabled", d_enabled->isChecked());
+    // Do not persist the moment-to-moment RF arm. Remove legacy values so a
+    // profile saved by this version cannot reopen already armed.
+    settings->remove("tx/enabled");
     settings->setValue("tx/mode", d_mode->currentIndex());
     settings->setValue("tx/mic_gain", micGain());
     settings->setValue("tx/gain", txGain());
@@ -156,6 +160,15 @@ void DockTxCtl::saveSettings(QSettings *settings) const
 bool DockTxCtl::txEnabled() const
 {
     return d_enabled->isChecked();
+}
+
+void DockTxCtl::setTxEnabled(bool enabled)
+{
+    // Never let a programmatic arm/disarm mutate the policy control while an
+    // ownership transition or active TX epoch is in progress.
+    if (d_busy || d_active)
+        return;
+    d_enabled->setChecked(enabled);
 }
 
 int DockTxCtl::mode() const

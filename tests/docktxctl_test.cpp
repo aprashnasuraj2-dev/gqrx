@@ -78,7 +78,9 @@ void test_settings_round_trip_and_ptt_gate()
     DockTxCtl dock;
     dock.readSettings(&source);
 
-    TEST_CHECK(dock.txEnabled());
+    // Legacy tx/enabled values are ignored: an input profile may permit TX,
+    // but the user must explicitly arm it again in each session/config load.
+    TEST_CHECK(!dock.txEnabled());
     TEST_CHECK(dock.mode() == 1);
     TEST_CHECK(close_to(dock.micGain(), 0.60));
     TEST_CHECK(close_to(dock.txGain(), 0.35));
@@ -100,6 +102,8 @@ void test_settings_round_trip_and_ptt_gate()
     TEST_CHECK(ptt_events == 0);
 
     dock.setCapability(true, QString());
+    dock.setTxEnabled(true);
+    TEST_CHECK(dock.txEnabled());
     dock.togglePtt();
     TEST_CHECK(ptt_events == 1);
     TEST_CHECK(last_keyed);
@@ -127,7 +131,7 @@ void test_settings_round_trip_and_ptt_gate()
     dock.saveSettings(&saved);
     saved.sync();
 
-    TEST_CHECK(saved.value("tx/enabled").toBool());
+    TEST_CHECK(!saved.contains("tx/enabled"));
     TEST_CHECK(saved.value("tx/mode").toInt() == 1);
     TEST_CHECK(close_to(saved.value("tx/mic_gain").toDouble(), 0.60));
     TEST_CHECK(close_to(saved.value("tx/gain").toDouble(), 0.35));

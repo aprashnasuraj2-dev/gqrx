@@ -28,6 +28,7 @@ public:
     void saveSettings(QSettings *settings) const;
 
     bool txEnabled() const;
+    void setTxEnabled(bool enabled);
     int mode() const;
     static int txModeForRxDemod(int rx_mode);
     double micGain() const;
