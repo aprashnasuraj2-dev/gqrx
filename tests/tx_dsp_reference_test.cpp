@@ -1,7 +1,7 @@
 #include "tx_dsp_reference.h"
 
 #include <algorithm>
-#include <cassert>
+#include "test_check.h"
 #include <cmath>
 #include <complex>
 #include <iostream>
@@ -21,13 +21,13 @@ static void test_am_reference()
     const auto audio = sine(fs, 1000.0, 1.0, 4800);
     const auto rf = am_modulate(audio, 0.5);
 
-    assert(close_to(am_modulation_depth(rf), 0.5, 0.001));
-    assert(peak_magnitude(rf) <= 1.000001);
+    TEST_CHECK(close_to(am_modulation_depth(rf), 0.5, 0.001));
+    TEST_CHECK(peak_magnitude(rf) <= 1.000001);
 
     bool rejected = false;
     try { (void)am_modulate(audio, 1.0); }
     catch (const std::invalid_argument &) { rejected = true; }
-    assert(rejected);
+    TEST_CHECK(rejected);
 }
 
 static void test_ssb_reference()
@@ -40,17 +40,17 @@ static void test_ssb_reference()
     const double usb_wanted = tone_power(usb, fs, tone);
     const double usb_image = tone_power(usb, fs, -tone);
     const double usb_carrier = tone_power(usb, fs, 0.0);
-    assert(suppression_db(usb_wanted, usb_image) > 120.0);
-    assert(suppression_db(usb_wanted, usb_carrier) > 120.0);
-    assert(peak_magnitude(usb) <= 0.800001);
+    TEST_CHECK(suppression_db(usb_wanted, usb_image) > 120.0);
+    TEST_CHECK(suppression_db(usb_wanted, usb_carrier) > 120.0);
+    TEST_CHECK(peak_magnitude(usb) <= 0.800001);
 
     const auto lsb = ideal_ssb_tone(fs, tone, 0.8, count, false);
     const double lsb_wanted = tone_power(lsb, fs, -tone);
     const double lsb_image = tone_power(lsb, fs, tone);
     const double lsb_carrier = tone_power(lsb, fs, 0.0);
-    assert(suppression_db(lsb_wanted, lsb_image) > 120.0);
-    assert(suppression_db(lsb_wanted, lsb_carrier) > 120.0);
-    assert(peak_magnitude(lsb) <= 0.800001);
+    TEST_CHECK(suppression_db(lsb_wanted, lsb_image) > 120.0);
+    TEST_CHECK(suppression_db(lsb_wanted, lsb_carrier) > 120.0);
+    TEST_CHECK(peak_magnitude(lsb) <= 0.800001);
 }
 
 static void test_nfm_reference()
@@ -62,8 +62,8 @@ static void test_nfm_reference()
     const auto frequency = instantaneous_frequency(rf, fs);
 
     // A 0.5 full-scale tone should command half of the configured deviation.
-    assert(close_to(peak_absolute(frequency), 2500.0, 2.0));
-    assert(close_to(peak_magnitude(rf), 1.0, 1e-5));
+    TEST_CHECK(close_to(peak_absolute(frequency), 2500.0, 2.0));
+    TEST_CHECK(close_to(peak_magnitude(rf), 1.0, 1e-5));
 }
 
 static void test_invalid_samples()
@@ -75,7 +75,7 @@ static void test_invalid_samples()
     catch (const std::invalid_argument &) { am_rejected = true; }
     try { (void)fm_modulate(bad, 48000.0, 5000.0); }
     catch (const std::invalid_argument &) { fm_rejected = true; }
-    assert(am_rejected && fm_rejected);
+    TEST_CHECK(am_rejected && fm_rejected);
 }
 
 int main()

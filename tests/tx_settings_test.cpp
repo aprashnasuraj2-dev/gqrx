@@ -1,6 +1,6 @@
 #include "tx_settings.h"
 
-#include <cassert>
+#include "test_check.h"
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -22,8 +22,8 @@ static void test_defaults_and_modes()
                       tx_settings::mode::lsb, tx_settings::mode::nfm})
     {
         auto settings = valid_settings(mode);
-        assert(settings.validate(reason));
-        assert(reason.empty());
+        TEST_CHECK(settings.validate(reason));
+        TEST_CHECK(reason.empty());
     }
 }
 
@@ -35,7 +35,7 @@ static void test_normalized_controls()
         auto settings = valid_settings(tx_settings::mode::nfm);
         settings.mic_gain = value;
         settings.tx_gain = value;
-        assert(settings.validate(reason));
+        TEST_CHECK(settings.validate(reason));
     }
 
     for (double invalid : {-0.01, 1.01,
@@ -44,10 +44,10 @@ static void test_normalized_controls()
     {
         auto settings = valid_settings(tx_settings::mode::am);
         settings.mic_gain = invalid;
-        assert(!settings.validate(reason));
+        TEST_CHECK(!settings.validate(reason));
         settings = valid_settings(tx_settings::mode::am);
         settings.tx_gain = invalid;
-        assert(!settings.validate(reason));
+        TEST_CHECK(!settings.validate(reason));
     }
 }
 
@@ -57,17 +57,17 @@ static void test_sample_rate_guards()
 
     auto am = valid_settings(tx_settings::mode::am);
     am.sample_rate = 6000.0;
-    assert(!am.validate(reason));
+    TEST_CHECK(!am.validate(reason));
     am.sample_rate = 8000.0;
-    assert(am.validate(reason));
+    TEST_CHECK(am.validate(reason));
 
     auto nfm = valid_settings(tx_settings::mode::nfm);
     nfm.nfm_deviation_hz = 5000.0;
     nfm.voice_high_hz = 3000.0;
     nfm.sample_rate = 16000.0;
-    assert(!nfm.validate(reason));
+    TEST_CHECK(!nfm.validate(reason));
     nfm.sample_rate = 20000.0;
-    assert(nfm.validate(reason));
+    TEST_CHECK(nfm.validate(reason));
 }
 
 static void test_invalid_physical_values()
@@ -75,38 +75,38 @@ static void test_invalid_physical_values()
     std::string reason;
     auto settings = valid_settings(tx_settings::mode::usb);
     settings.frequency_hz = 0.0;
-    assert(!settings.validate(reason));
+    TEST_CHECK(!settings.validate(reason));
 
     settings = valid_settings(tx_settings::mode::usb);
     settings.audio_rate = 5000.0;
-    assert(!settings.validate(reason));
+    TEST_CHECK(!settings.validate(reason));
 
     settings = valid_settings(tx_settings::mode::usb);
     settings.voice_low_hz = 3500.0;
     settings.voice_high_hz = 3000.0;
-    assert(!settings.validate(reason));
+    TEST_CHECK(!settings.validate(reason));
 
     settings = valid_settings(tx_settings::mode::am);
     settings.am_depth = 1.0;
-    assert(!settings.validate(reason));
+    TEST_CHECK(!settings.validate(reason));
 
     settings = valid_settings(tx_settings::mode::nfm);
     settings.nfm_deviation_hz = std::numeric_limits<double>::quiet_NaN();
-    assert(!settings.validate(reason));
+    TEST_CHECK(!settings.validate(reason));
 }
 
 static void test_gain_mapping()
 {
     double gain = 0.0;
-    assert(tx_settings::normalized_gain_to_db(0.0, -20.0, 47.0, gain));
-    assert(std::abs(gain - (-20.0)) < 1e-12);
-    assert(tx_settings::normalized_gain_to_db(0.5, -20.0, 47.0, gain));
-    assert(std::abs(gain - 13.5) < 1e-12);
-    assert(tx_settings::normalized_gain_to_db(1.0, -20.0, 47.0, gain));
-    assert(std::abs(gain - 47.0) < 1e-12);
+    TEST_CHECK(tx_settings::normalized_gain_to_db(0.0, -20.0, 47.0, gain));
+    TEST_CHECK(std::abs(gain - (-20.0)) < 1e-12);
+    TEST_CHECK(tx_settings::normalized_gain_to_db(0.5, -20.0, 47.0, gain));
+    TEST_CHECK(std::abs(gain - 13.5) < 1e-12);
+    TEST_CHECK(tx_settings::normalized_gain_to_db(1.0, -20.0, 47.0, gain));
+    TEST_CHECK(std::abs(gain - 47.0) < 1e-12);
 
-    assert(!tx_settings::normalized_gain_to_db(-0.1, -20.0, 47.0, gain));
-    assert(!tx_settings::normalized_gain_to_db(0.5, 10.0, -10.0, gain));
+    TEST_CHECK(!tx_settings::normalized_gain_to_db(-0.1, -20.0, 47.0, gain));
+    TEST_CHECK(!tx_settings::normalized_gain_to_db(0.5, 10.0, -10.0, gain));
 }
 
 int main()
