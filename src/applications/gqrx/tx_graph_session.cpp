@@ -165,10 +165,14 @@ bool tx_graph_session::start(std::string &error)
     if (d_running)
         return true;
 
+    // Once start() is attempted, conservatively require stop()/wait()
+    // cleanup even if GNU Radio throws. A start exception can occur after
+    // scheduler side effects; leaving d_running false would make abort() skip
+    // cleanup and could incorrectly treat the TX graph as definitely stopped.
+    d_running = true;
     try
     {
         d_top_block->start();
-        d_running = true;
         return true;
     }
     catch (const std::exception &exception)
@@ -180,6 +184,7 @@ bool tx_graph_session::start(std::string &error)
         error = "TX graph start failed with a non-standard exception";
     }
 
+    // Keep d_running true so tx_transition's failure cleanup must call abort().
     return false;
 }
 
