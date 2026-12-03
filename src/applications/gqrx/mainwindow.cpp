@@ -1463,9 +1463,9 @@ void MainWindow::onTxTransitionFinished(quint64 owner,
         {
             d_tx_remote_owner = owner;
             remote->setTxState(true, false, owner);
+            d_tx_remote_request_id = 0U;
             if (request_id != 0U)
                 remote->completePtt(request_id, true, true, error);
-            d_tx_remote_request_id = 0U;
 
             // A remote owner that vanished while keying must not leave an
             // unattended Gqrx-owned TX epoch active.
@@ -1503,10 +1503,9 @@ void MainWindow::onTxTransitionFinished(quint64 owner,
 
     if (state == tx_transition::state::rx)
     {
+        d_tx_remote_request_id = 0U;
         if (remote_owner && request_id != 0U)
             remote->completePtt(request_id, ok, false, error);
-
-        d_tx_remote_request_id = 0U;
         d_tx_remote_owner = 0U;
         if (d_tx_disconnected_owner == owner)
             d_tx_disconnected_owner = 0U;
@@ -1526,10 +1525,9 @@ void MainWindow::onTxTransitionFinished(quint64 owner,
         return;
     }
 
+    d_tx_remote_request_id = 0U;
     if (remote_owner && request_id != 0U)
         remote->completePtt(request_id, false, false, error);
-
-    d_tx_remote_request_id = 0U;
     d_tx_fault = true;
     remote->setTxFault(true);
     uiDockTx->setActive(false);

@@ -98,6 +98,18 @@ void RemoteControl::stop_server()
     rc_sockets.clear();
     rc_ptt_owners.clear();
 
+    // An undispatched release is only a promise to follow an in-flight key.
+    // Once its client is gone, MainWindow's owner-disconnect path is the sole
+    // authority for cleanup; retaining the queued request could double-unkey.
+    for (auto it = pending_ptt_requests.begin();
+         it != pending_ptt_requests.end();)
+    {
+        if (!it->second.dispatched)
+            it = pending_ptt_requests.erase(it);
+        else
+            ++it;
+    }
+
     if (rc_server.isListening())
         rc_server.close();
 }
@@ -213,7 +225,6 @@ void RemoteControl::completePtt(quint64 request_id,
     const pending_ptt pending = it->second;
     pending_ptt_requests.erase(it);
 
-    tx_transition_busy = false;
     tx_active = active;
     tx_remote_owner = active ? pending.owner : 0U;
 
@@ -225,6 +236,48 @@ void RemoteControl::completePtt(quint64 request_id,
     {
         pending.socket->write(ok ? "RPRT 0\n" : "RPRT 1\n");
     }
+
+    // A release can arrive while a slow RX->TX ownership transition is still
+    // in flight. Do not reject and forget that safety-critical dekey. Queue it
+    // behind the key transition and dispatch it as soon as TX actually exists.
+    if (pending.keyed)
+    {
+        for (auto queued = pending_ptt_requests.begin();
+             queued != pending_ptt_requests.end();
+             ++queued)
+        {
+            if (queued->second.owner != pending.owner ||
+                queued->second.keyed ||
+                queued->second.dispatched)
+            {
+                continue;
+            }
+
+            if (active)
+            {
+                queued->second.dispatched = true;
+                tx_transition_busy = true;
+                emit pttRequested(
+                    false, queued->first, queued->second.owner);
+                return;
+            }
+
+            // If keying failed, the requested release is already satisfied.
+            const pending_ptt release = queued->second;
+            pending_ptt_requests.erase(queued);
+            if (release.socket &&
+                release.socket->state() == QAbstractSocket::ConnectedState)
+            {
+                release.socket->write("RPRT 0\n");
+            }
+            tx_transition_busy = false;
+            tx_active = false;
+            tx_remote_owner = 0U;
+            return;
+        }
+    }
+
+    tx_transition_busy = false;
 }
 
 
@@ -274,7 +327,20 @@ void RemoteControl::socketDisconnect()
     socket->deleteLater();
 
     if (owner != 0U)
+    {
+        // Drop only releases that have not yet been dispatched. An in-flight
+        // worker transition still needs its completion bookkeeping, while the
+        // explicit owner-disconnect signal below guarantees eventual dekey.
+        for (auto it = pending_ptt_requests.begin();
+             it != pending_ptt_requests.end();)
+        {
+            if (it->second.owner == owner && !it->second.dispatched)
+                it = pending_ptt_requests.erase(it);
+            else
+                ++it;
+        }
         emit pttOwnerDisconnected(owner);
+    }
 }
 
 /*! \brief Start reading from the socket.
@@ -1056,7 +1122,7 @@ bool RemoteControl::beginPttRequest(QTcpSocket *socket,
 {
     immediate_answer.clear();
 
-    if (!socket || tx_fault || tx_transition_busy)
+    if (!socket || tx_fault)
     {
         immediate_answer = QString("RPRT 1\n");
         return false;
@@ -1069,6 +1135,42 @@ bool RemoteControl::beginPttRequest(QTcpSocket *socket,
         return false;
     }
     const quint64 owner = owner_it->second;
+
+    if (tx_transition_busy)
+    {
+        // Preserve a same-owner dekey that races an in-flight key. Rejecting
+        // this request can leave TX active after the controller has already
+        // asked to release PTT.
+        if (!keyed)
+        {
+            bool key_in_flight = false;
+            bool release_already_queued = false;
+            for (const auto &entry : pending_ptt_requests)
+            {
+                if (entry.second.owner != owner)
+                    continue;
+                if (entry.second.dispatched && entry.second.keyed)
+                    key_in_flight = true;
+                if (!entry.second.dispatched && !entry.second.keyed)
+                    release_already_queued = true;
+            }
+
+            if (key_in_flight && !release_already_queued)
+            {
+                const quint64 request_id = next_ptt_request_id++;
+                pending_ptt pending;
+                pending.socket = socket;
+                pending.keyed = false;
+                pending.owner = owner;
+                pending.dispatched = false;
+                pending_ptt_requests[request_id] = pending;
+                return true;
+            }
+        }
+
+        immediate_answer = QString("RPRT 1\n");
+        return false;
+    }
 
     if (keyed)
     {
@@ -1109,6 +1211,7 @@ bool RemoteControl::beginPttRequest(QTcpSocket *socket,
     pending.socket = socket;
     pending.keyed = keyed;
     pending.owner = owner;
+    pending.dispatched = true;
     pending_ptt_requests[request_id] = pending;
     tx_transition_busy = true;
 

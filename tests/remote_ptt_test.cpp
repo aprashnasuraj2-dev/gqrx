@@ -226,11 +226,107 @@ void test_deferred_owner_aware_ptt()
     }));
 }
 
+void test_release_queued_behind_key_transition()
+{
+    RemoteControl remote;
+    const quint16 port = reserve_port();
+    remote.setPort(port);
+    remote.setHosts(QStringList() << "127.0.0.1");
+    remote.setTxAvailable(true);
+    remote.start_server();
+
+    struct request_state {
+        bool seen = false;
+        bool keyed = false;
+        quint64 request_id = 0U;
+        quint64 owner_id = 0U;
+    } request;
+
+    QObject::connect(
+        &remote,
+        &RemoteControl::pttRequested,
+        [&](bool keyed, quint64 request_id, quint64 owner_id) {
+            request.seen = true;
+            request.keyed = keyed;
+            request.request_id = request_id;
+            request.owner_id = owner_id;
+        });
+
+    QTcpSocket socket;
+    connect_client(socket, port);
+
+    // Reproduce the safety race: release PTT before the asynchronous key
+    // transition has reported completion.
+    TEST_CHECK(socket.write("T 1\n") == 4);
+    TEST_CHECK(socket.flush());
+    TEST_CHECK(spin_until([&]() { return request.seen; }));
+    TEST_CHECK(request.keyed);
+    const quint64 owner = request.owner_id;
+    const quint64 key_request = request.request_id;
+
+    request = request_state();
+    TEST_CHECK(socket.write("T 0\n") == 4);
+    TEST_CHECK(socket.flush());
+    for (int i = 0; i < 20; ++i)
+    {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+        QThread::msleep(1);
+    }
+    TEST_CHECK(!request.seen);
+    TEST_CHECK(socket.bytesAvailable() == 0);
+
+    // Successful key completion must immediately dispatch the preserved
+    // release rather than leave the now-unattended epoch transmitting.
+    remote.completePtt(key_request, true, true, QString());
+    TEST_CHECK(spin_until([&]() { return request.seen; }));
+    TEST_CHECK(!request.keyed);
+    TEST_CHECK(request.owner_id == owner);
+    const quint64 release_request = request.request_id;
+    TEST_CHECK(spin_until([&]() { return socket.bytesAvailable() > 0; }));
+    TEST_CHECK(socket.readAll() == QByteArray("RPRT 0\n"));
+
+    remote.completePtt(release_request, true, false, QString());
+    TEST_CHECK(spin_until([&]() { return socket.bytesAvailable() > 0; }));
+    TEST_CHECK(socket.readAll() == QByteArray("RPRT 0\n"));
+    TEST_CHECK(send_and_read(socket, "t\n") == QByteArray("0\n"));
+
+    // If keying itself fails, the queued release is already satisfied. Both
+    // deferred rigctl commands must still receive a terminal response, but no
+    // second hardware transition should be emitted.
+    request = request_state();
+    TEST_CHECK(socket.write("T 1\n") == 4);
+    TEST_CHECK(socket.flush());
+    TEST_CHECK(spin_until([&]() { return request.seen; }));
+    const quint64 failed_key_request = request.request_id;
+
+    request = request_state();
+    TEST_CHECK(socket.write("T 0\n") == 4);
+    TEST_CHECK(socket.flush());
+    for (int i = 0; i < 20; ++i)
+    {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+        QThread::msleep(1);
+    }
+    TEST_CHECK(!request.seen);
+
+    remote.completePtt(
+        failed_key_request, false, false, QStringLiteral("synthetic key failure"));
+    TEST_CHECK(spin_until([&]() { return socket.bytesAvailable() >= 14; }));
+    TEST_CHECK(socket.readAll() == QByteArray("RPRT 1\nRPRT 0\n"));
+    TEST_CHECK(!request.seen);
+
+    socket.disconnectFromHost();
+    spin_until([&]() {
+        return socket.state() == QAbstractSocket::UnconnectedState;
+    });
+}
+
 } // namespace
 
 int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
     test_deferred_owner_aware_ptt();
+    test_release_queued_behind_key_transition();
     return 0;
 }

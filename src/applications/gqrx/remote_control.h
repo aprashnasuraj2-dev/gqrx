@@ -183,6 +183,7 @@ private:
         QPointer<QTcpSocket> socket;
         bool keyed;
         quint64 owner;
+        bool dispatched;
     };
 
     std::map<QTcpSocket*, quint64> rc_ptt_owners;
