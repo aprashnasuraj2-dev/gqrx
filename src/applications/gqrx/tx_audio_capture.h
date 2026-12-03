@@ -14,6 +14,7 @@
 #include <gnuradio/sync_block.h>
 #include <gnuradio/top_block.h>
 
+#include <memory>
 #include <mutex>
 #include <string>
 
