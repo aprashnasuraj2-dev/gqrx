@@ -1,0 +1,256 @@
+/* -*- c++ -*- */
+/*
+ * Gqrx SDR: Software defined radio receiver powered by GNU Radio and Qt
+ *           https://gqrx.dk/
+ *
+ * This file is part of Gqrx.
+ */
+#include "applications/gqrx/tx_graph_session.h"
+
+#include <cmath>
+#include <exception>
+
+tx_graph_session::tx_graph_session()
+    : d_top_block(),
+      d_sink(),
+      d_audio_state(),
+      d_audio_source(),
+      d_baseband(),
+      d_running(false)
+{
+}
+
+tx_graph_session::~tx_graph_session()
+{
+    std::string ignored;
+    abort(ignored);
+    release();
+}
+
+bool tx_graph_session::map_mode(tx_settings::mode mode,
+                                tx_modulation &mapped,
+                                std::string &error)
+{
+    switch (mode)
+    {
+    case tx_settings::mode::am:
+        mapped = tx_modulation::am;
+        return true;
+    case tx_settings::mode::usb:
+        mapped = tx_modulation::usb;
+        return true;
+    case tx_settings::mode::lsb:
+        mapped = tx_modulation::lsb;
+        return true;
+    case tx_settings::mode::nfm:
+        mapped = tx_modulation::nfm;
+        return true;
+    }
+
+    error = "unsupported TX modulation mode";
+    return false;
+}
+
+bool tx_graph_session::build(const tx_settings &settings,
+                             double actual_output_rate,
+                             const gr::basic_block_sptr &sink,
+                             const tx_audio_epoch_state_sptr &audio_state,
+                             std::string &error)
+{
+    error.clear();
+
+    if (d_top_block || d_running)
+    {
+        error = "TX graph build requested while an epoch already exists";
+        return false;
+    }
+    if (!sink)
+    {
+        error = "TX graph requires an acquired sink block";
+        return false;
+    }
+    if (!audio_state)
+    {
+        error = "TX graph requires an audio epoch";
+        return false;
+    }
+    if (!(actual_output_rate > 0.0) || !std::isfinite(actual_output_rate))
+    {
+        error = "TX graph output rate must be finite and positive";
+        return false;
+    }
+    if (std::abs(settings.audio_rate - tx_baseband::modulation_rate) > 1.0e-9)
+    {
+        error = "TX graph currently requires 48 kHz audio";
+        return false;
+    }
+
+    tx_settings applied = settings;
+    applied.sample_rate = actual_output_rate;
+    if (!applied.validate(error))
+        return false;
+
+    tx_modulation mode = tx_modulation::nfm;
+    if (!map_mode(settings.modulation, mode, error))
+        return false;
+
+    try
+    {
+        d_top_block = gr::make_top_block("gqrx_tx");
+        d_sink = sink;
+        d_audio_state = audio_state;
+        d_audio_source = make_tx_audio_source(d_audio_state);
+        d_baseband = make_tx_baseband(
+            mode,
+            actual_output_rate,
+            settings.am_depth,
+            settings.nfm_deviation_hz);
+
+        d_top_block->connect(d_audio_source, 0, d_baseband, 0);
+        d_top_block->connect(d_baseband, 0, d_sink, 0);
+    }
+    catch (const std::exception &exception)
+    {
+        error = std::string("TX graph construction failed: ") + exception.what();
+        release();
+        return false;
+    }
+    catch (...)
+    {
+        error = "TX graph construction failed with a non-standard exception";
+        release();
+        return false;
+    }
+
+    return true;
+}
+
+bool tx_graph_session::start(std::string &error)
+{
+    error.clear();
+
+    if (!d_top_block || !d_audio_state || !d_baseband || !d_sink)
+    {
+        error = "TX graph start requested before build";
+        return false;
+    }
+    if (d_running)
+        return true;
+
+    try
+    {
+        d_top_block->start();
+        d_running = true;
+        return true;
+    }
+    catch (const std::exception &exception)
+    {
+        error = std::string("TX graph start failed: ") + exception.what();
+    }
+    catch (...)
+    {
+        error = "TX graph start failed with a non-standard exception";
+    }
+
+    return false;
+}
+
+bool tx_graph_session::finish(std::string &error)
+{
+    error.clear();
+
+    if (!d_top_block || !d_audio_state || !d_baseband)
+    {
+        error = "TX graph finish requested before build";
+        return false;
+    }
+    if (!d_running)
+    {
+        error = "TX graph finish requested while not running";
+        return false;
+    }
+
+    try
+    {
+        d_audio_state->request_drain(d_baseband->drain_input_samples());
+        d_top_block->wait();
+        d_running = false;
+
+        if (d_audio_state->current_phase() !=
+            tx_audio_epoch_state::phase::drained)
+        {
+            error = "TX graph ended before the software drain completed";
+            return false;
+        }
+    }
+    catch (const std::exception &exception)
+    {
+        error = std::string("TX graph finish failed: ") + exception.what();
+        return false;
+    }
+    catch (...)
+    {
+        error = "TX graph finish failed with a non-standard exception";
+        return false;
+    }
+
+    return true;
+}
+
+bool tx_graph_session::abort(std::string &error)
+{
+    error.clear();
+
+    if (!d_top_block || !d_running)
+        return true;
+
+    try
+    {
+        d_top_block->stop();
+        d_top_block->wait();
+        d_running = false;
+        return true;
+    }
+    catch (const std::exception &exception)
+    {
+        error = std::string("TX graph abort failed: ") + exception.what();
+    }
+    catch (...)
+    {
+        error = "TX graph abort failed with a non-standard exception";
+    }
+
+    return false;
+}
+
+void tx_graph_session::release()
+{
+    if (d_running)
+        return;
+
+    d_baseband.reset();
+    d_audio_source.reset();
+    d_audio_state.reset();
+    d_sink.reset();
+    d_top_block.reset();
+}
+
+bool tx_graph_session::built() const
+{
+    return static_cast<bool>(d_top_block);
+}
+
+bool tx_graph_session::running() const
+{
+    return d_running;
+}
+
+std::size_t tx_graph_session::drain_input_samples() const
+{
+    return d_baseband ? d_baseband->drain_input_samples() : 0U;
+}
+
+tx_audio_epoch_state_sptr tx_graph_session::audio_state() const
+{
+    return d_audio_state;
+}

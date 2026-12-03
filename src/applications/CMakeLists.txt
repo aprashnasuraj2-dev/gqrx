@@ -11,6 +11,8 @@ add_source_files(SRCS_LIST
 	gqrx/tx_device_descriptor.h
 	gqrx/tx_sink_session.cpp
 	gqrx/tx_sink_session.h
+	gqrx/tx_graph_session.cpp
+	gqrx/tx_graph_session.h
 	gqrx/remote_control_settings.cpp
 	gqrx/remote_control_settings.h
 	gqrx/remote_control.cpp
