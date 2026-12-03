@@ -1,0 +1,73 @@
+#include "applications/gqrx/tx_audio_capture.h"
+#include "test_check.h"
+
+#include <string>
+#include <vector>
+
+namespace
+{
+
+void route(const tx_audio_router_sptr &router,
+           const std::vector<float> &samples)
+{
+    gr_vector_const_void_star inputs(1);
+    inputs[0] = samples.data();
+    gr_vector_void_star outputs;
+    TEST_CHECK(router->work(static_cast<int>(samples.size()),
+                            inputs,
+                            outputs) ==
+               static_cast<int>(samples.size()));
+}
+
+void test_router_epoch_isolation()
+{
+    const auto router = make_tx_audio_router();
+    const auto first = make_tx_audio_epoch_state(64U, 8U);
+    const auto second = make_tx_audio_epoch_state(64U, 8U);
+    std::string error;
+
+    TEST_CHECK(!router->attach(tx_audio_epoch_state_sptr(), error));
+    TEST_CHECK(error.find("null") != std::string::npos);
+
+    TEST_CHECK(router->attach(first, error));
+    TEST_CHECK(!router->attach(second, error));
+    TEST_CHECK(error.find("already") != std::string::npos);
+
+    route(router, std::vector<float>(16U, 0.25f));
+    const auto first_after_attach = first->snapshot();
+    TEST_CHECK(first_after_attach.queued_samples == 16U);
+    TEST_CHECK(first_after_attach.prefill_reached);
+
+    router->detach();
+    route(router, std::vector<float>(12U, 0.5f));
+    const auto first_after_detach = first->snapshot();
+    TEST_CHECK(first_after_detach.queued_samples == 16U);
+
+    TEST_CHECK(router->attach(second, error));
+    route(router, std::vector<float>(10U, -0.25f));
+    const auto second_after_attach = second->snapshot();
+    TEST_CHECK(second_after_attach.queued_samples == 10U);
+    TEST_CHECK(second_after_attach.prefill_reached);
+
+    TEST_CHECK(first->snapshot().queued_samples == 16U);
+    router->detach();
+}
+
+void test_capture_requires_running_backend()
+{
+    tx_audio_capture capture;
+    const auto epoch = make_tx_audio_epoch_state(64U, 8U);
+    std::string error;
+    TEST_CHECK(!capture.attach(epoch, error));
+    TEST_CHECK(error.find("not running") != std::string::npos);
+    TEST_CHECK(!capture.running());
+}
+
+} // namespace
+
+int main()
+{
+    test_router_epoch_isolation();
+    test_capture_requires_running_backend();
+    return 0;
+}
