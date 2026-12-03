@@ -1019,6 +1019,26 @@ static void test_sink_session_configuration_failures()
         TEST_CHECK(error.find("requested gain") != std::string::npos);
         TEST_CHECK(!session.owns_device());
     }
+
+    {
+        // A coarse gain step must not expand the hardware range itself.
+        // With tx_gain=0.25 this requests 2.5 dB in a 0..10 dB range. A
+        // 10 dB readback offset is within the synthetic +/-10 dB quantization
+        // tolerance but produces 12.5 dB, which is still outside the range.
+        fake_sink_state state;
+        state.minimum_gain_db = 0.0;
+        state.maximum_gain_db = 10.0;
+        state.gain_tolerance_db = 10.0;
+        state.gain_readback_offset_db = 10.0;
+        fake_sink_factory factory(state);
+        tx_sink_session session(factory);
+        std::string error;
+        TEST_CHECK(session.acquire(
+            "hackrf=abcdef", valid_tx_settings(), error) ==
+            tx_sink_session::acquire_result::uncertain);
+        TEST_CHECK(error.find("advertised range") != std::string::npos);
+        TEST_CHECK(!session.owns_device());
+    }
 }
 
 int main()

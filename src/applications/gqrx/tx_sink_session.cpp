@@ -355,9 +355,16 @@ tx_sink_session::acquire_result tx_sink_session::acquire(
                 "failed to map normalized TX gain to device range", error);
 
         d_applied.gain_db = d_device->set_gain(requested_gain_db);
+
+        // Quantization tolerance belongs only to requested-vs-applied
+        // comparison. It must never enlarge the device's own advertised
+        // min/max range.
+        const double range_epsilon =
+            1.0e-9 * std::max(
+                1.0, std::max(std::abs(minimum_db), std::abs(maximum_db)));
         if (!std::isfinite(d_applied.gain_db) ||
-            d_applied.gain_db < minimum_db - gain_tolerance_db ||
-            d_applied.gain_db > maximum_db + gain_tolerance_db)
+            d_applied.gain_db < minimum_db - range_epsilon ||
+            d_applied.gain_db > maximum_db + range_epsilon)
             return fail_after_open(
                 "TX device returned gain outside its advertised range", error);
 
