@@ -55,6 +55,13 @@ RemoteControl::RemoteControl(QObject *parent) :
     hamlib_compatible = false;
     is_audio_muted = false;
     tx_suspended = false;
+    tx_available = false;
+    tx_active = false;
+    tx_transition_busy = false;
+    tx_fault = false;
+    tx_remote_owner = 0U;
+    next_ptt_request_id = 1U;
+    next_ptt_owner_id = 100U;
 
     rc_port = DEFAULT_RC_PORT;
     rc_allowed_hosts.append(DEFAULT_RC_ALLOWED_HOSTS);
@@ -162,6 +169,53 @@ void RemoteControl::setTxSuspended(bool suspended)
     tx_suspended = suspended;
 }
 
+void RemoteControl::setTxAvailable(bool available)
+{
+    tx_available = available;
+}
+
+void RemoteControl::setTxState(bool active,
+                               bool busy,
+                               quint64 remote_owner)
+{
+    tx_active = active;
+    tx_transition_busy = busy;
+    tx_remote_owner = active ? remote_owner : 0U;
+}
+
+void RemoteControl::setTxFault(bool fault)
+{
+    tx_fault = fault;
+    if (fault)
+        tx_transition_busy = false;
+}
+
+void RemoteControl::completePtt(quint64 request_id,
+                                bool ok,
+                                bool active,
+                                const QString &error)
+{
+    auto it = pending_ptt_requests.find(request_id);
+    if (it == pending_ptt_requests.end())
+        return;
+
+    const pending_ptt pending = it->second;
+    pending_ptt_requests.erase(it);
+
+    tx_transition_busy = false;
+    tx_active = active;
+    tx_remote_owner = active ? pending.owner : 0U;
+
+    if (!error.isEmpty())
+        qWarning() << "Remote PTT transition:" << error;
+
+    if (pending.socket &&
+        pending.socket->state() == QAbstractSocket::ConnectedState)
+    {
+        pending.socket->write(ok ? "RPRT 0\n" : "RPRT 1\n");
+    }
+}
+
 
 /*! \brief Accept a new client connection.
  *
@@ -179,7 +233,8 @@ void RemoteControl::acceptConnection()
     {
         if (address.isEqual(QHostAddress(allowed_host)))
         {
-			connect(socket, SIGNAL(disconnected()), this, SLOT(socketDisconnect()));
+            rc_ptt_owners[socket] = next_ptt_owner_id++;
+            connect(socket, SIGNAL(disconnected()), this, SLOT(socketDisconnect()));
             connect(socket, SIGNAL(readyRead()), this, SLOT(startRead()));
             return;
         }
@@ -193,10 +248,22 @@ void RemoteControl::acceptConnection()
 
 void RemoteControl::socketDisconnect()
 {
-	QTcpSocket *socket = (QTcpSocket*)sender();
-	rc_sockets.erase(socket);
-	socket->close();
-	socket->deleteLater();	
+    QTcpSocket *socket = (QTcpSocket*)sender();
+
+    quint64 owner = 0U;
+    const auto owner_it = rc_ptt_owners.find(socket);
+    if (owner_it != rc_ptt_owners.end())
+    {
+        owner = owner_it->second;
+        rc_ptt_owners.erase(owner_it);
+    }
+
+    rc_sockets.erase(socket);
+    socket->close();
+    socket->deleteLater();
+
+    if (owner != 0U)
+        emit pttOwnerDisconnected(owner);
 }
 
 /*! \brief Start reading from the socket.
@@ -226,17 +293,47 @@ void RemoteControl::startRead()
             continue;
 
         QString cmd = cmdlist[0];
+        bool deferred = false;
 
-        // Receiver mutations must not race the worker-owned RX/TX handoff.
-        // Dedicated asynchronous PTT commands are added separately; until
-        // then, fail closed for all remote operations while RX is suspended.
-        if (tx_suspended && cmd != "q" && cmd != "Q")
+        const bool ptt_query =
+            cmd == "t" || cmd == "\\get_ptt" ||
+            (cmd == "u" &&
+             cmdlist.value(1, "").compare("PTT", Qt::CaseInsensitive) == 0);
+        const bool ptt_set =
+            cmd == "T" || cmd == "\\set_ptt" ||
+            (cmd == "U" &&
+             cmdlist.value(1, "").compare("PTT", Qt::CaseInsensitive) == 0);
+
+        // Receiver mutations must not race worker-owned RX/TX hardware.
+        // PTT itself remains available because it is routed asynchronously
+        // through the ownership worker.
+        if (tx_suspended && !ptt_query && !ptt_set &&
+            cmd != "q" && cmd != "Q")
         {
             rc_socket->write("RPRT 1\n");
             continue;
         }
 
-        if (cmd == "f")
+        if (ptt_query)
+        {
+            answer = cmd_get_ptt();
+        }
+        else if (ptt_set)
+        {
+            bool ok = false;
+            int status = 0;
+            if (cmd == "T" || cmd == "\\set_ptt")
+                status = cmdlist.value(1, "ERR").toInt(&ok);
+            else
+                status = cmdlist.value(2, "ERR").toInt(&ok);
+
+            if (!ok || (status != 0 && status != 1))
+                answer = QString("RPRT 1\n");
+            else
+                deferred = beginPttRequest(
+                    rc_socket, status != 0, answer);
+        }
+        else if (cmd == "f")
             answer = cmd_get_freq();
         else if (cmd == "F")
             answer = cmd_set_freq(cmdlist);
@@ -291,7 +388,8 @@ void RemoteControl::startRead()
             answer = QString("RPRT 1\n");
         }
 
-        rc_socket->write(answer.toLatin1());
+        if (!deferred)
+            rc_socket->write(answer.toLatin1());
     }
 }
 
@@ -909,6 +1007,79 @@ QString RemoteControl::cmd_get_param(QStringList cmdlist)
         answer = QString("RPRT 1\n");
 
     return answer;
+}
+
+QString RemoteControl::cmd_get_ptt() const
+{
+    if (tx_fault)
+        return QString("RPRT 1\n");
+    return QString("%1\n").arg(tx_active ? 1 : 0);
+}
+
+bool RemoteControl::beginPttRequest(QTcpSocket *socket,
+                                    bool keyed,
+                                    QString &immediate_answer)
+{
+    immediate_answer.clear();
+
+    if (!socket || tx_fault || tx_transition_busy)
+    {
+        immediate_answer = QString("RPRT 1\n");
+        return false;
+    }
+
+    const auto owner_it = rc_ptt_owners.find(socket);
+    if (owner_it == rc_ptt_owners.end())
+    {
+        immediate_answer = QString("RPRT 1\n");
+        return false;
+    }
+    const quint64 owner = owner_it->second;
+
+    if (keyed)
+    {
+        if (!tx_available)
+        {
+            immediate_answer = QString("RPRT 1\n");
+            return false;
+        }
+
+        if (tx_active)
+        {
+            immediate_answer =
+                tx_remote_owner == owner
+                    ? QString("RPRT 0\n")
+                    : QString("RPRT 1\n");
+            return false;
+        }
+    }
+    else
+    {
+        if (!tx_active)
+        {
+            immediate_answer = QString("RPRT 0\n");
+            return false;
+        }
+
+        // A remote client may only release the TX epoch it owns. Local PTT
+        // uses owner 0 and cannot be dekeyed by a remote client.
+        if (tx_remote_owner != owner)
+        {
+            immediate_answer = QString("RPRT 1\n");
+            return false;
+        }
+    }
+
+    const quint64 request_id = next_ptt_request_id++;
+    pending_ptt pending;
+    pending.socket = socket;
+    pending.keyed = keyed;
+    pending.owner = owner;
+    pending_ptt_requests[request_id] = pending;
+    tx_transition_busy = true;
+
+    emit pttRequested(keyed, request_id, owner);
+    return true;
 }
 
 /* Get current 'VFO' (fake, only for hamlib) */
