@@ -1,0 +1,87 @@
+/* -*- c++ -*- */
+/*
+ * Gqrx SDR: Software defined radio receiver powered by GNU Radio and Qt
+ *           https://gqrx.dk/
+ *
+ * This file is part of Gqrx.
+ */
+#ifndef TX_AUDIO_CAPTURE_H
+#define TX_AUDIO_CAPTURE_H
+
+#include "applications/gqrx/tx_runtime.h"
+
+#include <gnuradio/basic_block.h>
+#include <gnuradio/sync_block.h>
+#include <gnuradio/top_block.h>
+
+#include <mutex>
+#include <string>
+
+class tx_audio_router;
+
+#if GNURADIO_VERSION < 0x030900
+typedef boost::shared_ptr<tx_audio_router> tx_audio_router_sptr;
+#else
+typedef std::shared_ptr<tx_audio_router> tx_audio_router_sptr;
+#endif
+
+tx_audio_router_sptr make_tx_audio_router();
+
+/**
+ * Persistent microphone router.
+ *
+ * The capture scheduler may run independently of PTT. attach()/detach() only
+ * swap the destination epoch under a short mutex and therefore do not stop,
+ * close, or wait for an audio backend.
+ */
+class tx_audio_router : public gr::sync_block, public tx_audio_feed
+{
+    friend tx_audio_router_sptr make_tx_audio_router();
+
+protected:
+    tx_audio_router();
+
+public:
+    ~tx_audio_router() override;
+
+    bool attach(const tx_audio_epoch_state_sptr &epoch,
+                std::string &error) override;
+    void detach() override;
+
+    int work(int noutput_items,
+             gr_vector_const_void_star &input_items,
+             gr_vector_void_star &output_items) override;
+
+private:
+    std::mutex d_mutex;
+    tx_audio_epoch_state_sptr d_epoch;
+};
+
+/**
+ * Application-lifetime microphone capture graph.
+ *
+ * stop() is an application-shutdown operation and may depend on backend
+ * behavior. PTT RF-off never calls it; PTT only uses the router attachment.
+ */
+class tx_audio_capture : public tx_audio_feed
+{
+public:
+    tx_audio_capture();
+    ~tx_audio_capture();
+
+    bool start(const std::string &device, std::string &error);
+    bool stop(std::string &error);
+    bool running() const;
+
+    bool attach(const tx_audio_epoch_state_sptr &epoch,
+                std::string &error) override;
+    void detach() override;
+
+private:
+    gr::top_block_sptr d_top;
+    gr::basic_block_sptr d_source;
+    tx_audio_router_sptr d_router;
+    bool d_running;
+};
+
+#endif // TX_AUDIO_CAPTURE_H
