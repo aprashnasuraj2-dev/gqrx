@@ -75,9 +75,12 @@ owns, and disconnecting the owning client requests an automatic return to RX.
 
 TX uses a separate finite GNU Radio flowgraph and transfers the SDR exclusively
 from RX to TX and back for each PTT epoch. Microphone audio is buffered in a
-bounded per-PTT epoch with a 48 kHz, 300-3000 Hz voice passband. The TX gain
-control maps to the device's reported gain range; it is not a calibrated RF
-power control.
+bounded per-PTT epoch with a 48 kHz, 300-3000 Hz voice passband. The default
+epoch retains the newest 100 ms of microphone audio starting before RX ownership
+is released, so software-side handoff time does not automatically discard the
+start of speech; older audio is dropped if that bound is exceeded to cap
+latency. The TX gain control maps to the device's reported gain range; it is
+not a calibrated RF power control.
 
 Before transmitting on an antenna, validate the exact hardware/driver
 combination into a suitable dummy load. In particular, verify RX-to-TX and

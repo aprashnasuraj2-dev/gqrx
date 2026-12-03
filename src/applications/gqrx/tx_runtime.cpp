@@ -132,9 +132,50 @@ bool tx_runtime::prepare_tx(std::string &error)
             snapshot.descriptor, normalized, backend, error))
         return false;
 
-    d_rx_state = snapshot;
-    d_have_snapshot = true;
-    return true;
+    // Capture is already running by the time key() enters this preflight.
+    // Attach it to a fresh bounded epoch before RX ownership starts changing,
+    // so speech spoken during RX stop/release and TX sink open/configuration
+    // is retained as software pre-roll instead of being discarded. This does
+    // not mutate or open SDR hardware.
+    try
+    {
+        tx_audio_epoch_state_sptr epoch = make_tx_audio_epoch_state(
+            d_limits.audio_capacity_samples,
+            d_limits.audio_prefill_samples);
+
+        std::string audio_error;
+        if (!d_audio.attach(epoch, audio_error))
+        {
+            error = audio_error.empty()
+                ? "microphone capture could not attach to the TX pre-roll epoch"
+                : audio_error;
+            return false;
+        }
+
+        d_epoch = epoch;
+        d_rx_state = snapshot;
+        d_have_snapshot = true;
+        return true;
+    }
+    catch (const std::exception &exception)
+    {
+        d_audio.detach();
+        d_epoch.reset();
+        d_rx_state = receiver::input_source_state();
+        d_have_snapshot = false;
+        error = std::string("TX microphone pre-roll setup threw: ") +
+                exception.what();
+    }
+    catch (...)
+    {
+        d_audio.detach();
+        d_epoch.reset();
+        d_rx_state = receiver::input_source_state();
+        d_have_snapshot = false;
+        error = "TX microphone pre-roll setup threw a non-standard exception";
+    }
+
+    return false;
 }
 
 bool tx_runtime::stop_rx(std::string &error)
@@ -171,21 +212,28 @@ tx_transition_ops::acquire_result tx_runtime::acquire_tx(std::string &error)
         error = "TX acquisition requested without a PTT snapshot";
         return acquire_result::not_acquired;
     }
+    if (!d_epoch)
+    {
+        error = "TX acquisition requested without a microphone pre-roll epoch";
+        return acquire_result::not_acquired;
+    }
 
     const tx_sink_session::acquire_result sink_result =
         d_sink.acquire(d_rx_state.descriptor, d_settings, error);
 
     if (sink_result == tx_sink_session::acquire_result::not_acquired)
+    {
+        clear_epoch();
         return acquire_result::not_acquired;
+    }
     if (sink_result != tx_sink_session::acquire_result::acquired)
+    {
+        clear_epoch();
         return acquire_result::uncertain;
+    }
 
     try
     {
-        d_epoch = make_tx_audio_epoch_state(
-            d_limits.audio_capacity_samples,
-            d_limits.audio_prefill_samples);
-
         if (!d_graph.build(
                 d_settings,
                 d_sink.applied().sample_rate,
@@ -193,42 +241,22 @@ tx_transition_ops::acquire_result tx_runtime::acquire_tx(std::string &error)
                 d_epoch,
                 error))
         {
-            d_graph.release();
-            d_sink.release();
-            d_epoch.reset();
+            clear_epoch();
             if (error.empty())
                 error = "TX graph construction failed after sink acquisition";
-            return acquire_result::uncertain;
-        }
-
-        std::string audio_error;
-        if (!d_audio.attach(d_epoch, audio_error))
-        {
-            d_graph.release();
-            d_sink.release();
-            d_epoch.reset();
-            error = audio_error.empty()
-                ? "microphone capture could not attach to the TX epoch"
-                : audio_error;
             return acquire_result::uncertain;
         }
     }
     catch (const std::exception &exception)
     {
-        d_audio.detach();
-        d_graph.release();
-        d_sink.release();
-        d_epoch.reset();
+        clear_epoch();
         error = std::string("TX runtime acquisition threw: ") +
                 exception.what();
         return acquire_result::uncertain;
     }
     catch (...)
     {
-        d_audio.detach();
-        d_graph.release();
-        d_sink.release();
-        d_epoch.reset();
+        clear_epoch();
         error = "TX runtime acquisition threw a non-standard exception";
         return acquire_result::uncertain;
     }

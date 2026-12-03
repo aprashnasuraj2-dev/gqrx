@@ -81,6 +81,9 @@ class tx_runtime : private tx_transition_ops
 {
 public:
     struct limits {
+        // The same bounded ring provides software pre-roll during RX->TX
+        // handoff and active-epoch buffering. Overflow drops oldest samples
+        // to cap latency rather than growing without bound.
         std::size_t audio_capacity_samples = 4800U; // 100 ms @ 48 kHz
         std::size_t audio_prefill_samples = 960U;   // 20 ms @ 48 kHz
         unsigned int prefill_timeout_ms = 250U;

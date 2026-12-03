@@ -4,6 +4,7 @@
 #include <gnuradio/blocks/null_sink.h>
 #include <gnuradio/gr_complex.h>
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -135,10 +136,12 @@ public:
 
     bool gain_limits(double &minimum_db,
                      double &maximum_db,
+                     double &readback_tolerance_db,
                      std::string &error) override
     {
         minimum_db = 0.0;
         maximum_db = 40.0;
+        readback_tolerance_db = 0.5;
         error.clear();
         return true;
     }
@@ -153,11 +156,17 @@ class fake_sink_factory : public tx_sink_factory
 {
 public:
     open_result result = open_result::opened;
+    unsigned int open_calls = 0U;
+    std::function<void()> on_open;
 
     open_result open(const std::string &,
                      std::unique_ptr<tx_sink_device> &device,
                      std::string &error) override
     {
+        ++open_calls;
+        if (on_open)
+            on_open();
+
         if (result == open_result::opened)
         {
             device.reset(new fake_sink_device());
@@ -178,13 +187,26 @@ class fake_audio_feed : public tx_audio_feed
 {
 public:
     bool provide_prefill = true;
+    bool accept_attach = true;
+    bool attached = false;
     unsigned int attach_calls = 0U;
     unsigned int detach_calls = 0U;
+    std::function<void()> on_attach;
 
     bool attach(const tx_audio_epoch_state_sptr &epoch,
                 std::string &error) override
     {
         ++attach_calls;
+        if (on_attach)
+            on_attach();
+
+        if (!accept_attach)
+        {
+            error = "fake audio attach rejected";
+            return false;
+        }
+
+        attached = true;
         error.clear();
         if (provide_prefill)
         {
@@ -197,6 +219,7 @@ public:
     void detach() override
     {
         ++detach_calls;
+        attached = false;
     }
 };
 
@@ -226,6 +249,65 @@ void configure(tx_runtime &runtime)
     std::string error;
     TEST_CHECK(runtime.set_settings(valid_settings(), error));
     TEST_CHECK(runtime.set_limits(short_limits(), error));
+}
+
+void test_audio_preroll_attaches_before_sdr_handoff()
+{
+    fake_rx rx;
+    fake_sink_factory factory;
+    tx_sink_session sink(factory);
+    fake_audio_feed audio;
+
+    bool attached_before_rx_mutation = false;
+    bool sink_opened_after_preroll = false;
+    audio.on_attach = [&]() {
+        attached_before_rx_mutation =
+            rx.stop_calls == 0U &&
+            rx.release_calls == 0U &&
+            factory.open_calls == 0U;
+    };
+    factory.on_open = [&]() {
+        sink_opened_after_preroll =
+            audio.attached &&
+            rx.stop_calls == 1U &&
+            rx.release_calls == 1U;
+    };
+
+    tx_runtime runtime(rx, sink, audio);
+    configure(runtime);
+
+    TEST_CHECK(runtime.key(5U));
+    TEST_CHECK(attached_before_rx_mutation);
+    TEST_CHECK(sink_opened_after_preroll);
+    TEST_CHECK(audio.attach_calls == 1U);
+    TEST_CHECK(audio.attached);
+
+    TEST_CHECK(runtime.unkey(5U));
+    TEST_CHECK(!audio.attached);
+}
+
+void test_audio_attach_failure_is_preflight_only()
+{
+    fake_rx rx;
+    fake_sink_factory factory;
+    tx_sink_session sink(factory);
+    fake_audio_feed audio;
+    audio.accept_attach = false;
+
+    tx_runtime runtime(rx, sink, audio);
+    configure(runtime);
+
+    TEST_CHECK(!runtime.key(6U));
+    TEST_CHECK(runtime.state() == tx_transition::state::rx);
+    TEST_CHECK(runtime.owner() == tx_transition::no_owner);
+    TEST_CHECK(audio.attach_calls == 1U);
+    TEST_CHECK(!audio.attached);
+    TEST_CHECK(rx.stop_calls == 0U);
+    TEST_CHECK(rx.release_calls == 0U);
+    TEST_CHECK(factory.open_calls == 0U);
+    TEST_CHECK(rx.owned);
+    TEST_CHECK(rx.running);
+    TEST_CHECK(runtime.last_error().find("preflight") != std::string::npos);
 }
 
 void test_successful_key_unkey()
@@ -294,6 +376,7 @@ void test_unsupported_descriptor_is_preflight_only()
     TEST_CHECK(rx.owned);
     TEST_CHECK(rx.running);
     TEST_CHECK(!sink.owns_device());
+    TEST_CHECK(audio.attach_calls == 0U);
 }
 
 void test_sink_not_opened_recovers_rx()
@@ -314,6 +397,8 @@ void test_sink_not_opened_recovers_rx()
     TEST_CHECK(rx.owned);
     TEST_CHECK(rx.running);
     TEST_CHECK(!sink.owns_device());
+    TEST_CHECK(audio.attach_calls == 1U);
+    TEST_CHECK(!audio.attached);
 }
 
 void test_sink_uncertain_faults_closed()
@@ -333,6 +418,8 @@ void test_sink_uncertain_faults_closed()
     TEST_CHECK(!rx.running);
     TEST_CHECK(rx.restore_calls == 0U);
     TEST_CHECK(!sink.owns_device());
+    TEST_CHECK(audio.attach_calls == 1U);
+    TEST_CHECK(!audio.attached);
     TEST_CHECK(runtime.last_error().find("uncertain") != std::string::npos);
 }
 
@@ -390,6 +477,8 @@ void test_settings_locked_during_tx()
 
 int main()
 {
+    test_audio_preroll_attaches_before_sdr_handoff();
+    test_audio_attach_failure_is_preflight_only();
     test_successful_key_unkey();
     test_prefill_timeout_recovers_rx();
     test_unsupported_descriptor_is_preflight_only();
