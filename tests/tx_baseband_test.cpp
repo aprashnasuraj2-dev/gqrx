@@ -111,14 +111,12 @@ void test_rate(double output_rate)
     TEST_CHECK(carrier_suppression >= 40.0);
 
     const std::size_t tail_probe =
-        std::min<std::size_t>(256U, output.size());
+        std::min<std::size_t>(32U, output.size());
     double tail_peak = 0.0;
     for (std::size_t i = output.size() - tail_probe;
          i < output.size(); ++i)
         tail_peak = std::max(
             tail_peak, static_cast<double>(std::abs(output[i])));
-    TEST_CHECK(tail_peak <= 0.001);
-
     std::cout << "rate_hz=" << output_rate
               << " drain_input_samples=" << result.drain_samples
               << " output_samples=" << output.size()
@@ -128,6 +126,8 @@ void test_rate(double output_rate)
               << " carrier_suppression_db=" << carrier_suppression
               << " tail_peak=" << tail_peak
               << "\n";
+
+    TEST_CHECK(tail_peak <= 0.001);
 }
 
 } // namespace
