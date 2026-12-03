@@ -324,9 +324,12 @@ tx_sink_session::acquire_result tx_sink_session::acquire(
                 applied_tolerance_hz,
                 applied_frequency_error))
             return fail_after_open(
-                applied_frequency_error.empty()
-                    ? "TX device returned a frequency outside its advertised range"
-                    : applied_frequency_error,
+                "TX device returned a frequency outside its advertised range",
+                error);
+        if (!std::isfinite(applied_tolerance_hz) ||
+            applied_tolerance_hz < 0.0)
+            return fail_after_open(
+                "TX device reported invalid frequency metadata for its readback",
                 error);
 
         if (!std::isfinite(frequency_tolerance_hz) ||
