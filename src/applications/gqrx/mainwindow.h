@@ -141,6 +141,9 @@ private:
     bool d_tx_iq_fft_timer_active;
     bool d_tx_audio_fft_timer_active;
     bool d_tx_rds_timer_active;
+    quint64 d_tx_remote_request_id;
+    quint64 d_tx_remote_owner;
+    quint64 d_tx_disconnected_owner;
 
     std::map<QString, QVariant> devList;
 
@@ -226,6 +229,10 @@ private slots:
                                 bool ok,
                                 int state,
                                 const QString &error);
+    void requestRemoteTxPtt(bool keyed,
+                            quint64 request_id,
+                            quint64 owner_id);
+    void onRemotePttOwnerDisconnected(quint64 owner_id);
     void seekIqFile(qint64 seek_pos);
 
     /* FFT settings */
