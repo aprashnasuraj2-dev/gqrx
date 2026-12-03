@@ -1,6 +1,7 @@
 add_executable(gqrx_tx_foundation_test
     tx_foundation_test.cpp
     ${CMAKE_SOURCE_DIR}/src/applications/gqrx/tx_device_descriptor.cpp
+    ${CMAKE_SOURCE_DIR}/src/applications/gqrx/tx_sink_session.cpp
 )
 target_include_directories(gqrx_tx_foundation_test PRIVATE
     ${CMAKE_SOURCE_DIR}/src

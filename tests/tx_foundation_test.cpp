@@ -1,10 +1,13 @@
 #include "applications/gqrx/tx_transition.h"
 #include "applications/gqrx/tx_device_identity.h"
 #include "applications/gqrx/tx_device_descriptor.h"
+#include "applications/gqrx/tx_sink_session.h"
 
 #include "test_check.h"
 
 #include <algorithm>
+#include <cmath>
+#include <memory>
 #include <cstdint>
 #include <iostream>
 #include <map>
@@ -540,6 +543,337 @@ static void test_operation_exceptions()
     }
 }
 
+
+struct fake_sink_state
+{
+    enum class failure {
+        none,
+        sample_rate_throw,
+        frequency_throw,
+        manual_gain,
+        gain_limits,
+        gain_throw
+    };
+
+    failure fail = failure::none;
+    double actual_sample_rate = 1920000.0;
+    double actual_frequency = 144500000.0;
+    double minimum_gain_db = -10.0;
+    double maximum_gain_db = 40.0;
+    double applied_gain_db = 0.0;
+    unsigned int open_calls = 0;
+    unsigned int sample_rate_calls = 0;
+    unsigned int frequency_calls = 0;
+    unsigned int manual_gain_calls = 0;
+    unsigned int gain_limits_calls = 0;
+    unsigned int gain_calls = 0;
+    std::string opened_descriptor;
+};
+
+class fake_sink_device : public tx_sink_device
+{
+public:
+    explicit fake_sink_device(fake_sink_state &state)
+        : d_state(state)
+    {
+    }
+
+    double set_sample_rate(double) override
+    {
+        ++d_state.sample_rate_calls;
+        if (d_state.fail == fake_sink_state::failure::sample_rate_throw)
+            throw std::runtime_error("sample-rate failure");
+        return d_state.actual_sample_rate;
+    }
+
+    double set_center_frequency(double) override
+    {
+        ++d_state.frequency_calls;
+        if (d_state.fail == fake_sink_state::failure::frequency_throw)
+            throw std::runtime_error("frequency failure");
+        return d_state.actual_frequency;
+    }
+
+    bool set_manual_gain(std::string &error) override
+    {
+        ++d_state.manual_gain_calls;
+        if (d_state.fail == fake_sink_state::failure::manual_gain)
+        {
+            error = "manual gain unavailable";
+            return false;
+        }
+        error.clear();
+        return true;
+    }
+
+    bool gain_limits(double &minimum_db,
+                     double &maximum_db,
+                     std::string &error) override
+    {
+        ++d_state.gain_limits_calls;
+        if (d_state.fail == fake_sink_state::failure::gain_limits)
+        {
+            error = "gain limits unavailable";
+            return false;
+        }
+        minimum_db = d_state.minimum_gain_db;
+        maximum_db = d_state.maximum_gain_db;
+        error.clear();
+        return true;
+    }
+
+    double set_gain(double gain_db) override
+    {
+        ++d_state.gain_calls;
+        if (d_state.fail == fake_sink_state::failure::gain_throw)
+            throw std::runtime_error("gain failure");
+        d_state.applied_gain_db = gain_db;
+        return d_state.applied_gain_db;
+    }
+
+private:
+    fake_sink_state &d_state;
+};
+
+class fake_sink_factory : public tx_sink_factory
+{
+public:
+    explicit fake_sink_factory(fake_sink_state &state)
+        : d_state(state)
+    {
+    }
+
+    open_result result = open_result::opened;
+    std::string open_error;
+    bool throw_on_open = false;
+    bool return_device_on_failure = false;
+
+    open_result open(const std::string &descriptor,
+                     std::unique_ptr<tx_sink_device> &device,
+                     std::string &error) override
+    {
+        ++d_state.open_calls;
+        d_state.opened_descriptor = descriptor;
+        device.reset();
+
+        if (throw_on_open)
+            throw std::runtime_error("factory open exception");
+
+        if (result != open_result::opened)
+        {
+            if (return_device_on_failure)
+                device.reset(new fake_sink_device(d_state));
+            error = open_error;
+            return result;
+        }
+
+        device.reset(new fake_sink_device(d_state));
+        error.clear();
+        return open_result::opened;
+    }
+
+private:
+    fake_sink_state &d_state;
+};
+
+static tx_settings valid_tx_settings()
+{
+    tx_settings settings;
+    settings.modulation = tx_settings::mode::nfm;
+    settings.frequency_hz = 144500000.0;
+    settings.sample_rate = 2000000.0;
+    settings.tx_gain = 0.25;
+    return settings;
+}
+
+static void test_sink_session_success()
+{
+    fake_sink_state state;
+    state.actual_sample_rate = 1920000.0;
+    state.actual_frequency = 144500001.0;
+    fake_sink_factory factory(state);
+    tx_sink_session session(factory);
+    std::string error;
+
+    const auto result = session.acquire(
+        "hackrf=abcdef,buffers=64",
+        valid_tx_settings(),
+        error);
+
+    TEST_CHECK(result == tx_sink_session::acquire_result::acquired);
+    TEST_CHECK(error.empty());
+    TEST_CHECK(session.owns_device());
+    TEST_CHECK(session.descriptor() == "hackrf=abcdef");
+    TEST_CHECK(state.opened_descriptor == "hackrf=abcdef");
+    TEST_CHECK(state.open_calls == 1U);
+    TEST_CHECK(state.sample_rate_calls == 1U);
+    TEST_CHECK(state.frequency_calls == 1U);
+    TEST_CHECK(state.manual_gain_calls == 1U);
+    TEST_CHECK(state.gain_limits_calls == 1U);
+    TEST_CHECK(state.gain_calls == 1U);
+    TEST_CHECK(std::abs(session.applied().sample_rate - 1920000.0) < 1.0e-9);
+    TEST_CHECK(std::abs(session.applied().frequency_hz - 144500001.0) < 1.0e-9);
+    TEST_CHECK(std::abs(session.applied().gain_db - 2.5) < 1.0e-9);
+    TEST_CHECK(std::abs(state.applied_gain_db - 2.5) < 1.0e-9);
+
+    // A second open while ownership is already held cannot be classified as
+    // "not acquired": the session demonstrably owns a TX handle.
+    TEST_CHECK(session.acquire(
+        "hackrf=abcdef", valid_tx_settings(), error) ==
+        tx_sink_session::acquire_result::uncertain);
+    TEST_CHECK(state.open_calls == 1U);
+
+    session.release();
+    TEST_CHECK(!session.owns_device());
+    TEST_CHECK(session.descriptor().empty());
+    TEST_CHECK(session.applied().sample_rate == 0.0);
+
+    TEST_CHECK(session.acquire(
+        "hackrf=abcdef", valid_tx_settings(), error) ==
+        tx_sink_session::acquire_result::acquired);
+    TEST_CHECK(state.open_calls == 2U);
+    session.release();
+}
+
+static void test_sink_session_preopen_rejection()
+{
+    fake_sink_state state;
+    fake_sink_factory factory(state);
+    tx_sink_session session(factory);
+    std::string error;
+
+    TEST_CHECK(session.acquire(
+        "rtl=0", valid_tx_settings(), error) ==
+        tx_sink_session::acquire_result::not_acquired);
+    TEST_CHECK(!error.empty());
+    TEST_CHECK(state.open_calls == 0U);
+    TEST_CHECK(!session.owns_device());
+
+    tx_settings invalid = valid_tx_settings();
+    invalid.sample_rate = 0.0;
+    TEST_CHECK(session.acquire(
+        "hackrf=abcdef", invalid, error) ==
+        tx_sink_session::acquire_result::not_acquired);
+    TEST_CHECK(!error.empty());
+    TEST_CHECK(state.open_calls == 0U);
+}
+
+static void test_sink_session_open_results()
+{
+    {
+        fake_sink_state state;
+        fake_sink_factory factory(state);
+        factory.result = tx_sink_factory::open_result::not_opened;
+        factory.open_error = "device absent";
+        tx_sink_session session(factory);
+        std::string error;
+        TEST_CHECK(session.acquire(
+            "hackrf=abcdef", valid_tx_settings(), error) ==
+            tx_sink_session::acquire_result::not_acquired);
+        TEST_CHECK(error == "device absent");
+        TEST_CHECK(!session.owns_device());
+    }
+
+    {
+        fake_sink_state state;
+        fake_sink_factory factory(state);
+        factory.result = tx_sink_factory::open_result::uncertain;
+        factory.open_error = "backend open failed after side effect";
+        tx_sink_session session(factory);
+        std::string error;
+        TEST_CHECK(session.acquire(
+            "hackrf=abcdef", valid_tx_settings(), error) ==
+            tx_sink_session::acquire_result::uncertain);
+        TEST_CHECK(error == "backend open failed after side effect");
+        TEST_CHECK(!session.owns_device());
+    }
+}
+
+static void test_sink_session_factory_contract_failures()
+{
+    {
+        fake_sink_state state;
+        fake_sink_factory factory(state);
+        factory.throw_on_open = true;
+        tx_sink_session session(factory);
+        std::string error;
+
+        TEST_CHECK(session.acquire(
+            "hackrf=abcdef", valid_tx_settings(), error) ==
+            tx_sink_session::acquire_result::uncertain);
+        TEST_CHECK(error.find("factory threw") != std::string::npos);
+        TEST_CHECK(!session.owns_device());
+    }
+
+    {
+        fake_sink_state state;
+        fake_sink_factory factory(state);
+        factory.result = tx_sink_factory::open_result::not_opened;
+        factory.return_device_on_failure = true;
+        factory.open_error = "contradictory factory result";
+        tx_sink_session session(factory);
+        std::string error;
+
+        TEST_CHECK(session.acquire(
+            "hackrf=abcdef", valid_tx_settings(), error) ==
+            tx_sink_session::acquire_result::uncertain);
+        TEST_CHECK(!session.owns_device());
+        TEST_CHECK(session.descriptor().empty());
+    }
+}
+
+static void test_sink_session_configuration_failures()
+{
+    for (auto failure : {
+             fake_sink_state::failure::sample_rate_throw,
+             fake_sink_state::failure::frequency_throw,
+             fake_sink_state::failure::manual_gain,
+             fake_sink_state::failure::gain_limits,
+             fake_sink_state::failure::gain_throw})
+    {
+        fake_sink_state state;
+        state.fail = failure;
+        fake_sink_factory factory(state);
+        tx_sink_session session(factory);
+        std::string error;
+
+        TEST_CHECK(session.acquire(
+            "hackrf=abcdef", valid_tx_settings(), error) ==
+            tx_sink_session::acquire_result::uncertain);
+        TEST_CHECK(!error.empty());
+        TEST_CHECK(!session.owns_device());
+        TEST_CHECK(session.descriptor().empty());
+        TEST_CHECK(state.open_calls == 1U);
+    }
+
+    {
+        fake_sink_state state;
+        state.actual_sample_rate = 12000.0;
+        fake_sink_factory factory(state);
+        tx_sink_session session(factory);
+        std::string error;
+        TEST_CHECK(session.acquire(
+            "hackrf=abcdef", valid_tx_settings(), error) ==
+            tx_sink_session::acquire_result::uncertain);
+        TEST_CHECK(error.find("actual TX sample rate") != std::string::npos);
+        TEST_CHECK(!session.owns_device());
+    }
+
+    {
+        fake_sink_state state;
+        state.minimum_gain_db = 10.0;
+        state.maximum_gain_db = -10.0;
+        fake_sink_factory factory(state);
+        tx_sink_session session(factory);
+        std::string error;
+        TEST_CHECK(session.acquire(
+            "hackrf=abcdef", valid_tx_settings(), error) ==
+            tx_sink_session::acquire_result::uncertain);
+        TEST_CHECK(error.find("gain") != std::string::npos);
+        TEST_CHECK(!session.owns_device());
+    }
+}
+
 int main()
 {
     test_device_identity();
@@ -548,6 +882,11 @@ int main()
     test_boolean_failures();
     test_uncertain_acquisition();
     test_operation_exceptions();
+    test_sink_session_success();
+    test_sink_session_preopen_rejection();
+    test_sink_session_open_results();
+    test_sink_session_factory_contract_failures();
+    test_sink_session_configuration_failures();
     std::cout << "tx foundation tests: PASS\n";
     return 0;
 }
