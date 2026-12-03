@@ -84,16 +84,21 @@ void RemoteControl::start_server()
 /*! \brief Stop the server. */
 void RemoteControl::stop_server()
 {
-	for(auto sock : rc_sockets) {
-		sock->close();
-		sock->deleteLater();
-	}
+    for (auto sock : rc_sockets)
+    {
+        const auto owner_it = rc_ptt_owners.find(sock);
+        if (owner_it != rc_ptt_owners.end())
+            emit pttOwnerDisconnected(owner_it->second);
 
-	rc_sockets.clear();
-	
+        sock->close();
+        sock->deleteLater();
+    }
+
+    rc_sockets.clear();
+    rc_ptt_owners.clear();
+
     if (rc_server.isListening())
         rc_server.close();
-
 }
 
 /*! \brief Read settings. */
@@ -893,7 +898,7 @@ QString RemoteControl::cmd_get_func(QStringList cmdlist)
     QString func = cmdlist.value(1, "");
 
     if (func == "?")
-        answer = QString("RECORD IQRECORD DSP RDS MUTE\n");
+        answer = QString("RECORD IQRECORD DSP RDS MUTE PTT\n");
     else if (func.compare("RECORD", Qt::CaseInsensitive) == 0)
         answer = QString("%1\n").arg(audio_recorder_status);
     else if (func.compare("IQRECORD", Qt::CaseInsensitive) == 0)
@@ -920,7 +925,7 @@ QString RemoteControl::cmd_set_func(QStringList cmdlist)
 
     if (func == "?")
     {
-        answer = QString("RECORD IQRECORD DSP RDS MUTE\n");
+        answer = QString("RECORD IQRECORD DSP RDS MUTE PTT\n");
     }
     else if ((func.compare("RECORD", Qt::CaseInsensitive) == 0) && ok)
     {
