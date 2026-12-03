@@ -1,0 +1,186 @@
+/* -*- c++ -*- */
+/*
+ * Gqrx SDR: Software defined radio receiver powered by GNU Radio and Qt
+ *           https://gqrx.dk/
+ *
+ * This file is part of Gqrx.
+ */
+#include "applications/gqrx/tx_audio_capture.h"
+
+#include <gnuradio/audio/source.h>
+#include <gnuradio/io_signature.h>
+
+#include <exception>
+
+tx_audio_router_sptr make_tx_audio_router()
+{
+    return gnuradio::get_initial_sptr(new tx_audio_router());
+}
+
+tx_audio_router::tx_audio_router()
+    : gr::sync_block("tx_audio_router",
+                     gr::io_signature::make(1, 1, sizeof(float)),
+                     gr::io_signature::make(0, 0, 0)),
+      d_mutex(),
+      d_epoch()
+{
+}
+
+tx_audio_router::~tx_audio_router() = default;
+
+bool tx_audio_router::attach(const tx_audio_epoch_state_sptr &epoch,
+                             std::string &error)
+{
+    error.clear();
+    if (!epoch)
+    {
+        error = "TX audio router cannot attach a null epoch";
+        return false;
+    }
+
+    std::lock_guard<std::mutex> lock(d_mutex);
+    if (d_epoch && d_epoch != epoch)
+    {
+        error = "TX audio router already has an attached epoch";
+        return false;
+    }
+
+    d_epoch = epoch;
+    return true;
+}
+
+void tx_audio_router::detach()
+{
+    std::lock_guard<std::mutex> lock(d_mutex);
+    d_epoch.reset();
+}
+
+int tx_audio_router::work(int noutput_items,
+                          gr_vector_const_void_star &input_items,
+                          gr_vector_void_star &)
+{
+    tx_audio_epoch_state_sptr epoch;
+    {
+        std::lock_guard<std::mutex> lock(d_mutex);
+        epoch = d_epoch;
+    }
+
+    if (epoch)
+    {
+        const float *input =
+            static_cast<const float *>(input_items[0]);
+        epoch->push(input, static_cast<std::size_t>(noutput_items));
+    }
+
+    // Capture remains continuously consumable even while no PTT epoch is
+    // attached. Discarding here prevents backpressure into the audio backend.
+    return noutput_items;
+}
+
+tx_audio_capture::tx_audio_capture()
+    : d_top(),
+      d_source(),
+      d_router(make_tx_audio_router()),
+      d_running(false)
+{
+}
+
+tx_audio_capture::~tx_audio_capture()
+{
+    std::string ignored;
+    stop(ignored);
+}
+
+bool tx_audio_capture::start(const std::string &device,
+                             std::string &error)
+{
+    error.clear();
+    if (d_running)
+        return true;
+
+    try
+    {
+        d_top = gr::make_top_block("gqrx tx audio capture");
+        d_source = gr::audio::source::make(
+            static_cast<int>(tx_baseband::modulation_rate),
+            device,
+            false);
+        d_top->connect(d_source, 0, d_router, 0);
+        d_top->start();
+        d_running = true;
+        return true;
+    }
+    catch (const std::exception &exception)
+    {
+        d_top.reset();
+        d_source.reset();
+        error = std::string("TX microphone capture start failed: ") +
+                exception.what();
+    }
+    catch (...)
+    {
+        d_top.reset();
+        d_source.reset();
+        error = "TX microphone capture start failed with a non-standard exception";
+    }
+
+    return false;
+}
+
+bool tx_audio_capture::stop(std::string &error)
+{
+    error.clear();
+    detach();
+
+    if (!d_top)
+    {
+        d_running = false;
+        d_source.reset();
+        return true;
+    }
+
+    try
+    {
+        if (d_running)
+        {
+            d_top->stop();
+            d_top->wait();
+        }
+        d_running = false;
+        d_source.reset();
+        d_top.reset();
+        return true;
+    }
+    catch (const std::exception &exception)
+    {
+        error = std::string("TX microphone capture stop failed: ") +
+                exception.what();
+    }
+    catch (...)
+    {
+        error = "TX microphone capture stop failed with a non-standard exception";
+    }
+
+    return false;
+}
+
+bool tx_audio_capture::running() const
+{
+    return d_running;
+}
+
+bool tx_audio_capture::attach(const tx_audio_epoch_state_sptr &epoch,
+                              std::string &error)
+{
+    if (!d_running)
+    {
+        error = "TX microphone capture is not running";
+        return false;
+    }
+    return d_router->attach(epoch, error);
+}
+
+void tx_audio_capture::detach()
+{
+    d_router->detach();
+}
