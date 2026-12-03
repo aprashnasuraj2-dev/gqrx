@@ -14,21 +14,38 @@
 #define TX_TRANSITION_H
 
 #include <cstdint>
+#include <exception>
 #include <string>
 
 /** Operations that transfer exclusive ownership between RX and TX. */
 class tx_transition_ops
 {
 public:
+    /**
+     * Acquisition has three outcomes because "false" is insufficient for
+     * half-duplex hardware. not_acquired is a strong guarantee that this call
+     * acquired no ownership and retained no partial handle. uncertain means
+     * ownership may have changed and the controller must fail closed.
+     *
+     * Implementations may also throw. tx_transition converts an exception from
+     * an acquire operation to uncertain and an exception from any other
+     * operation to a normal operation failure at the state-machine boundary.
+     */
+    enum class acquire_result {
+        acquired,
+        not_acquired,
+        uncertain
+    };
+
     virtual ~tx_transition_ops() {}
 
     virtual bool stop_rx(std::string &error) = 0;
     virtual bool release_rx(std::string &error) = 0;
-    virtual bool acquire_tx(std::string &error) = 0;
+    virtual acquire_result acquire_tx(std::string &error) = 0;
     virtual bool start_tx(std::string &error) = 0;
     virtual bool stop_tx(std::string &error) = 0;
     virtual bool release_tx(std::string &error) = 0;
-    virtual bool acquire_rx(std::string &error) = 0;
+    virtual acquire_result acquire_rx(std::string &error) = 0;
     virtual bool start_rx(std::string &error) = 0;
 };
 
@@ -36,10 +53,10 @@ public:
  * Fail-closed RX/TX ownership transition controller.
  *
  * An operation failure is treated as state uncertainty unless the controller
- * can prove that TX was never started and RX was successfully reacquired.
- * FAULT is deliberately sticky; recovery is a higher-level operation that must
- * first establish the physical device state rather than merely changing an
- * enum value.
+ * can prove that TX was never acquired/started and RX was successfully
+ * reacquired. FAULT is deliberately sticky; recovery is a higher-level
+ * operation that must first establish the physical device state rather than
+ * merely changing an enum value.
  */
 class tx_transition
 {
@@ -80,22 +97,26 @@ public:
         d_error.clear();
         std::string error;
 
-        if (!d_ops.stop_rx(error))
+        if (!call_bool(&tx_transition_ops::stop_rx, "stop RX", error))
             return enter_fault("stop RX failed; RX state is uncertain: " + error);
 
-        if (!d_ops.release_rx(error))
+        if (!call_bool(&tx_transition_ops::release_rx, "release RX", error))
             return enter_fault("release RX failed; hardware ownership is uncertain: " + error);
 
-        if (!d_ops.acquire_tx(error))
-            return recover_rx("acquire TX failed: " + error);
+        const tx_transition_ops::acquire_result tx_acquire =
+            call_acquire(&tx_transition_ops::acquire_tx, "acquire TX", error);
+        if (tx_acquire == tx_transition_ops::acquire_result::not_acquired)
+            return recover_rx("acquire TX failed without taking ownership: " + error);
+        if (tx_acquire != tx_transition_ops::acquire_result::acquired)
+            return enter_fault("acquire TX left hardware ownership uncertain: " + error);
 
-        if (!d_ops.start_tx(error))
+        if (!call_bool(&tx_transition_ops::start_tx, "start TX", error))
         {
             const std::string primary = "start TX failed: " + error;
             std::string cleanup_error;
-            if (!d_ops.stop_tx(cleanup_error))
+            if (!call_bool(&tx_transition_ops::stop_tx, "stop TX cleanup", cleanup_error))
                 return enter_fault(primary + "; TX stop during cleanup failed: " + cleanup_error);
-            if (!d_ops.release_tx(cleanup_error))
+            if (!call_bool(&tx_transition_ops::release_tx, "release TX cleanup", cleanup_error))
                 return enter_fault(primary + "; TX release during cleanup failed: " + cleanup_error);
             return recover_rx(primary);
         }
@@ -117,13 +138,17 @@ public:
         d_error.clear();
         std::string error;
 
-        if (!d_ops.stop_tx(error))
+        if (!call_bool(&tx_transition_ops::stop_tx, "stop TX", error))
             return enter_fault("stop TX failed; RF state is uncertain: " + error);
-        if (!d_ops.release_tx(error))
+        if (!call_bool(&tx_transition_ops::release_tx, "release TX", error))
             return enter_fault("release TX failed; hardware ownership is uncertain: " + error);
-        if (!d_ops.acquire_rx(error))
-            return enter_fault("acquire RX failed after TX release: " + error);
-        if (!d_ops.start_rx(error))
+
+        const tx_transition_ops::acquire_result rx_acquire =
+            call_acquire(&tx_transition_ops::acquire_rx, "acquire RX", error);
+        if (rx_acquire != tx_transition_ops::acquire_result::acquired)
+            return enter_fault("acquire RX failed after TX release; RX ownership is uncertain: " + error);
+
+        if (!call_bool(&tx_transition_ops::start_rx, "start RX", error))
             return enter_fault("start RX failed after TX release: " + error);
 
         d_state = state::rx;
@@ -132,12 +157,81 @@ public:
     }
 
 private:
+    typedef bool (tx_transition_ops::*bool_operation)(std::string &);
+    typedef tx_transition_ops::acquire_result
+        (tx_transition_ops::*acquire_operation)(std::string &);
+
+    bool call_bool(bool_operation operation,
+                   const char *operation_name,
+                   std::string &error)
+    {
+        error.clear();
+        try
+        {
+            if ((d_ops.*operation)(error))
+                return true;
+            if (error.empty())
+                error = std::string(operation_name) + " returned failure";
+            return false;
+        }
+        catch (const std::exception &exception)
+        {
+            error = std::string(operation_name) + " threw: " + exception.what();
+            return false;
+        }
+        catch (...)
+        {
+            error = std::string(operation_name) + " threw a non-standard exception";
+            return false;
+        }
+    }
+
+    tx_transition_ops::acquire_result call_acquire(
+        acquire_operation operation,
+        const char *operation_name,
+        std::string &error)
+    {
+        error.clear();
+        try
+        {
+            const tx_transition_ops::acquire_result result =
+                (d_ops.*operation)(error);
+            switch (result)
+            {
+            case tx_transition_ops::acquire_result::acquired:
+                return result;
+            case tx_transition_ops::acquire_result::not_acquired:
+                if (error.empty())
+                    error = std::string(operation_name) + " did not acquire ownership";
+                return result;
+            case tx_transition_ops::acquire_result::uncertain:
+                if (error.empty())
+                    error = std::string(operation_name) + " returned uncertain ownership";
+                return result;
+            }
+            error = std::string(operation_name) + " returned an invalid acquisition result";
+            return tx_transition_ops::acquire_result::uncertain;
+        }
+        catch (const std::exception &exception)
+        {
+            error = std::string(operation_name) + " threw: " + exception.what();
+            return tx_transition_ops::acquire_result::uncertain;
+        }
+        catch (...)
+        {
+            error = std::string(operation_name) + " threw a non-standard exception";
+            return tx_transition_ops::acquire_result::uncertain;
+        }
+    }
+
     bool recover_rx(const std::string &primary)
     {
         std::string error;
-        if (!d_ops.acquire_rx(error))
-            return enter_fault(primary + "; RX reacquire failed: " + error);
-        if (!d_ops.start_rx(error))
+        const tx_transition_ops::acquire_result rx_acquire =
+            call_acquire(&tx_transition_ops::acquire_rx, "reacquire RX", error);
+        if (rx_acquire != tx_transition_ops::acquire_result::acquired)
+            return enter_fault(primary + "; RX reacquire failed or is uncertain: " + error);
+        if (!call_bool(&tx_transition_ops::start_rx, "restart RX", error))
             return enter_fault(primary + "; RX restart failed: " + error);
 
         d_error = primary;
