@@ -921,7 +921,7 @@ QString RemoteControl::cmd_set_level(QStringList cmdlist)
 }
 
 /* Get function */
-QStringList cmdlist)
+QString RemoteControl::cmd_get_func(QStringList cmdlist)
 {
     QString answer;
     QString func = cmdlist.value(1, "");
