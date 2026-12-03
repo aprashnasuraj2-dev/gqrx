@@ -59,17 +59,17 @@ int tx_audio_router::work(int noutput_items,
                           gr_vector_const_void_star &input_items,
                           gr_vector_void_star &)
 {
-    tx_audio_epoch_state_sptr epoch;
-    {
-        std::lock_guard<std::mutex> lock(d_mutex);
-        epoch = d_epoch;
-    }
+    const float *input =
+        static_cast<const float *>(input_items[0]);
 
-    if (epoch)
     {
-        const float *input =
-            static_cast<const float *>(input_items[0]);
-        epoch->push(input, static_cast<std::size_t>(noutput_items));
+        // Keep the router mutex through the bounded in-memory push so detach()
+        // is linearizable: after detach returns, this epoch cannot receive a
+        // later scheduler block. This never waits for or controls the audio
+        // backend itself.
+        std::lock_guard<std::mutex> lock(d_mutex);
+        if (d_epoch)
+            d_epoch->push(input, static_cast<std::size_t>(noutput_items));
     }
 
     // Capture remains continuously consumable even while no PTT epoch is
