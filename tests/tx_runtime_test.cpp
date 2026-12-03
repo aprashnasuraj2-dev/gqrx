@@ -40,6 +40,8 @@ public:
     bool owned = true;
     bool fail_stop = false;
     bool fail_release = false;
+    bool throw_stop = false;
+    bool throw_release = false;
     unsigned int stop_calls = 0U;
     unsigned int release_calls = 0U;
     unsigned int restore_calls = 0U;
@@ -77,6 +79,8 @@ public:
     bool stop(std::string &error) override
     {
         ++stop_calls;
+        if (throw_stop)
+            throw std::runtime_error("fake RX stop exception");
         if (fail_stop)
         {
             error = "fake RX stop failed";
@@ -91,6 +95,8 @@ public:
                  std::string &error) override
     {
         ++release_calls;
+        if (throw_release)
+            throw std::runtime_error("fake RX release exception");
         if (fail_release)
         {
             error = "fake RX release failed";
@@ -389,6 +395,55 @@ void test_preroll_detaches_on_pre_acquisition_rx_failure()
     }
 }
 
+void test_preroll_detaches_on_pre_acquisition_rx_exception()
+{
+    {
+        fake_rx rx;
+        rx.throw_stop = true;
+        fake_sink_factory factory;
+        tx_sink_session sink(factory);
+        fake_audio_feed audio;
+
+        tx_runtime runtime(rx, sink, audio);
+        configure(runtime);
+
+        TEST_CHECK(!runtime.key(9U));
+        TEST_CHECK(runtime.state() == tx_transition::state::fault);
+        TEST_CHECK(runtime.last_error().find("stop RX threw") != std::string::npos);
+        TEST_CHECK(audio.attach_calls == 1U);
+        TEST_CHECK(audio.detach_calls >= 1U);
+        TEST_CHECK(!audio.attached);
+        TEST_CHECK(factory.open_calls == 0U);
+        TEST_CHECK(rx.stop_calls == 1U);
+        TEST_CHECK(rx.release_calls == 0U);
+        TEST_CHECK(rx.owned);
+        TEST_CHECK(rx.running);
+    }
+
+    {
+        fake_rx rx;
+        rx.throw_release = true;
+        fake_sink_factory factory;
+        tx_sink_session sink(factory);
+        fake_audio_feed audio;
+
+        tx_runtime runtime(rx, sink, audio);
+        configure(runtime);
+
+        TEST_CHECK(!runtime.key(10U));
+        TEST_CHECK(runtime.state() == tx_transition::state::fault);
+        TEST_CHECK(runtime.last_error().find("release RX threw") != std::string::npos);
+        TEST_CHECK(audio.attach_calls == 1U);
+        TEST_CHECK(audio.detach_calls >= 1U);
+        TEST_CHECK(!audio.attached);
+        TEST_CHECK(factory.open_calls == 0U);
+        TEST_CHECK(rx.stop_calls == 1U);
+        TEST_CHECK(rx.release_calls == 1U);
+        TEST_CHECK(rx.owned);
+        TEST_CHECK(!rx.running);
+    }
+}
+
 void test_successful_key_unkey()
 {
     fake_rx rx;
@@ -559,6 +614,7 @@ int main()
     test_audio_preroll_attaches_before_sdr_handoff();
     test_audio_attach_failure_is_preflight_only();
     test_preroll_detaches_on_pre_acquisition_rx_failure();
+    test_preroll_detaches_on_pre_acquisition_rx_exception();
     test_successful_key_unkey();
     test_prefill_timeout_recovers_rx();
     test_unsupported_descriptor_is_preflight_only();

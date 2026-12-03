@@ -205,10 +205,21 @@ bool tx_runtime::stop_rx(std::string &error)
         return true;
     }
 
-    const bool ok = d_rx.stop(error);
-    if (!ok)
+    try
+    {
+        const bool ok = d_rx.stop(error);
+        if (!ok)
+            clear_epoch();
+        return ok;
+    }
+    catch (...)
+    {
+        // No TX sink has been opened yet. Drop only the microphone pre-roll
+        // epoch, then preserve the original exception for tx_transition to
+        // classify the RX state conservatively as faulted/uncertain.
         clear_epoch();
-    return ok;
+        throw;
+    }
 }
 
 bool tx_runtime::release_rx(std::string &error)
@@ -219,10 +230,21 @@ bool tx_runtime::release_rx(std::string &error)
         return false;
     }
 
-    const bool ok = d_rx.release(d_rx_state, error);
-    if (!ok)
+    try
+    {
+        const bool ok = d_rx.release(d_rx_state, error);
+        if (!ok)
+            clear_epoch();
+        return ok;
+    }
+    catch (...)
+    {
+        // Release may have partially changed RX ownership, but TX acquisition
+        // has not begun. Detaching the software pre-roll is therefore safe;
+        // the exception itself still reaches tx_transition and enters FAULT.
         clear_epoch();
-    return ok;
+        throw;
+    }
 }
 
 tx_transition_ops::acquire_result tx_runtime::acquire_tx(std::string &error)
