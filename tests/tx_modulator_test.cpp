@@ -142,6 +142,46 @@ void test_parameter_validation()
         threw = true;
     }
     TEST_CHECK(threw);
+
+    // Match tx_settings' mode-specific contract. Irrelevant controls may be
+    // non-finite without making graph construction fail after TX acquisition.
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+
+    threw = false;
+    try
+    {
+        (void)make_tx_modulator(tx_modulation::am, SAMPLE_RATE, 0.5, nan);
+    }
+    catch (...)
+    {
+        threw = true;
+    }
+    TEST_CHECK(!threw);
+
+    for (auto mode : {tx_modulation::usb, tx_modulation::lsb})
+    {
+        threw = false;
+        try
+        {
+            (void)make_tx_modulator(mode, SAMPLE_RATE, nan, nan);
+        }
+        catch (...)
+        {
+            threw = true;
+        }
+        TEST_CHECK(!threw);
+    }
+
+    threw = false;
+    try
+    {
+        (void)make_tx_modulator(tx_modulation::nfm, SAMPLE_RATE, nan, 5000.0);
+    }
+    catch (...)
+    {
+        threw = true;
+    }
+    TEST_CHECK(!threw);
 }
 
 void test_am()

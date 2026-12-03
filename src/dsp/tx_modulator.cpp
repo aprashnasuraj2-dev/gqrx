@@ -51,14 +51,32 @@ tx_modulator::tx_modulator(tx_modulation mode,
 {
     if (!(sample_rate > 0.0) || !std::isfinite(sample_rate))
         throw std::invalid_argument("TX sample rate must be finite and positive");
-    if (!(am_depth > 0.0 && am_depth < 1.0) || !std::isfinite(am_depth))
-        throw std::invalid_argument("AM depth must be finite and in (0, 1)");
-    if (!(nfm_deviation > 0.0) || !std::isfinite(nfm_deviation) ||
-        nfm_deviation >= sample_rate / 2.0)
-        throw std::invalid_argument("NFM deviation must be finite, positive, and below Nyquist");
 
-    d_am_scale = 1.0 / (1.0 + d_am_depth);
-    d_nfm_sensitivity = 2.0 * PI * nfm_deviation / d_sample_rate;
+    // Keep construction aligned with tx_settings::validate(): parameters that
+    // are irrelevant to the selected mode must not turn a successful,
+    // side-effect-free preflight into a deterministic post-acquisition graph
+    // failure.
+    switch (d_mode)
+    {
+    case tx_modulation::am:
+        if (!(am_depth > 0.0 && am_depth < 1.0) || !std::isfinite(am_depth))
+            throw std::invalid_argument("AM depth must be finite and in (0, 1)");
+        d_am_scale = 1.0 / (1.0 + d_am_depth);
+        break;
+
+    case tx_modulation::nfm:
+        if (!(nfm_deviation > 0.0) || !std::isfinite(nfm_deviation) ||
+            nfm_deviation >= sample_rate / 2.0)
+            throw std::invalid_argument(
+                "NFM deviation must be finite, positive, and below Nyquist");
+        d_nfm_sensitivity = 2.0 * PI * nfm_deviation / d_sample_rate;
+        break;
+
+    case tx_modulation::usb:
+    case tx_modulation::lsb:
+        break;
+    }
+
     initialize_hilbert();
 }
 
