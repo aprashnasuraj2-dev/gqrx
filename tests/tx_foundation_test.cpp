@@ -643,6 +643,8 @@ struct fake_sink_state
     failure fail = failure::none;
     double actual_sample_rate = 1920000.0;
     double actual_frequency = 144500000.0;
+    double minimum_frequency_hz = 100000000.0;
+    double maximum_frequency_hz = 200000000.0;
     double frequency_tolerance_hz = 10.0;
     double minimum_gain_db = -10.0;
     double maximum_gain_db = 40.0;
@@ -681,12 +683,14 @@ public:
         return d_state.actual_sample_rate;
     }
 
-    bool frequency_supported(double,
+    bool frequency_supported(double frequency_hz,
                              double &tolerance_hz,
                              std::string &error) override
     {
         ++d_state.frequency_range_calls;
-        if (d_state.fail == fake_sink_state::failure::frequency_range)
+        if (d_state.fail == fake_sink_state::failure::frequency_range ||
+            frequency_hz < d_state.minimum_frequency_hz ||
+            frequency_hz > d_state.maximum_frequency_hz)
         {
             error = "frequency unsupported";
             return false;
@@ -822,7 +826,7 @@ static void test_sink_session_success()
     TEST_CHECK(state.opened_descriptor == "hackrf=abcdef");
     TEST_CHECK(state.open_calls == 1U);
     TEST_CHECK(state.sample_rate_calls == 1U);
-    TEST_CHECK(state.frequency_range_calls == 1U);
+    TEST_CHECK(state.frequency_range_calls == 2U);
     TEST_CHECK(state.frequency_calls == 1U);
     TEST_CHECK(state.manual_gain_calls == 1U);
     TEST_CHECK(state.gain_limits_calls == 1U);
@@ -989,7 +993,26 @@ static void test_sink_session_configuration_failures()
             tx_sink_session::acquire_result::uncertain);
         TEST_CHECK(error.find("frequency tolerance") != std::string::npos);
         TEST_CHECK(!session.owns_device());
-        TEST_CHECK(state.frequency_range_calls == 1U);
+        TEST_CHECK(state.frequency_range_calls == 2U);
+        TEST_CHECK(state.frequency_calls == 1U);
+        TEST_CHECK(state.manual_gain_calls == 0U);
+    }
+
+    {
+        // A coarse tuning tolerance cannot legitimize a readback outside the
+        // device's advertised frequency range.
+        fake_sink_state state;
+        state.actual_frequency = 205000000.0;
+        state.frequency_tolerance_hz = 100000000.0;
+        fake_sink_factory factory(state);
+        tx_sink_session session(factory);
+        std::string error;
+        TEST_CHECK(session.acquire(
+            "hackrf=abcdef", valid_tx_settings(), error) ==
+            tx_sink_session::acquire_result::uncertain);
+        TEST_CHECK(error.find("frequency unsupported") != std::string::npos);
+        TEST_CHECK(!session.owns_device());
+        TEST_CHECK(state.frequency_range_calls == 2U);
         TEST_CHECK(state.frequency_calls == 1U);
         TEST_CHECK(state.manual_gain_calls == 0U);
     }

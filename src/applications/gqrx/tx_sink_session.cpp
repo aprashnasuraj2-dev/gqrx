@@ -313,6 +313,22 @@ tx_sink_session::acquire_result tx_sink_session::acquire(
         if (!finite_positive(d_applied.frequency_hz))
             return fail_after_open(
                 "TX device returned an invalid center frequency", error);
+
+        // Validate the readback independently against the advertised range.
+        // A coarse tuning step may explain request/readback quantization, but
+        // it must never enlarge the hardware's own frequency range.
+        double applied_tolerance_hz = 0.0;
+        std::string applied_frequency_error;
+        if (!d_device->frequency_supported(
+                d_applied.frequency_hz,
+                applied_tolerance_hz,
+                applied_frequency_error))
+            return fail_after_open(
+                applied_frequency_error.empty()
+                    ? "TX device returned a frequency outside its advertised range"
+                    : applied_frequency_error,
+                error);
+
         if (!std::isfinite(frequency_tolerance_hz) ||
             frequency_tolerance_hz < 0.0 ||
             std::abs(d_applied.frequency_hz - settings.frequency_hz) >
