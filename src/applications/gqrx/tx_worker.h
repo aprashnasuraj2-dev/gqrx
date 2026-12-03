@@ -57,6 +57,7 @@ private:
                            tx_settings::mode &decoded,
                            std::string &error);
     void emitResult(quint64 owner, bool keyed, bool ok);
+    void stopCaptureAfterTransition();
 
     receiver_tx_session d_rx_session;
     std::unique_ptr<tx_sink_factory> d_factory;
