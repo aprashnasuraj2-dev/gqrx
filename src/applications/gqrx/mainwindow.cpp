@@ -524,6 +524,11 @@ MainWindow::~MainWindow()
 bool MainWindow::loadConfig(const QString& cfgfile, bool check_crash,
                             bool restore_mainwindow)
 {
+    if (d_tx_suspended)
+    {
+        qWarning() << "Refusing configuration load while TX owns receiver hardware";
+        return false;
+    }
     double      actual_rate;
     qint64      int64_val;
     int         int_val;
@@ -1102,6 +1107,7 @@ void MainWindow::suspendReceiverForTx()
     uiDockBookmarks->setEnabled(false);
     uiDockRDS->setEnabled(false);
     iq_tool->setEnabled(false);
+    remote->setTxSuspended(true);
 
     d_tx_suspended = true;
 }
@@ -1132,6 +1138,7 @@ void MainWindow::resumeReceiverAfterTx()
     if (d_tx_rds_timer_active)
         rds_timer->start();
 
+    remote->setTxSuspended(false);
     d_tx_suspended = false;
 }
 
@@ -2228,6 +2235,8 @@ void MainWindow::enableFftFill(bool enable)
  */
 void MainWindow::on_actionDSP_triggered(bool checked)
 {
+    if (d_tx_suspended)
+        return;
     remote->setReceiverStatus(checked);
 
     if (checked)
@@ -2287,6 +2296,8 @@ void MainWindow::on_actionDSP_triggered(bool checked)
  */
 int MainWindow::on_actionIoConfig_triggered()
 {
+    if (d_tx_suspended)
+        return QDialog::Rejected;
     qDebug() << "Configure I/O devices.";
 
     auto *ioconf = new CIoConfig(m_settings, devList);
@@ -2336,6 +2347,8 @@ int MainWindow::firstTimeConfig()
 /** Load configuration activated by user. */
 void MainWindow::on_actionLoadSettings_triggered()
 {
+    if (d_tx_suspended)
+        return;
     auto cfgfile = QFileDialog::getOpenFileName(this, tr("Load settings"),
                                            m_last_dir.isEmpty() ? m_cfg_dir : m_last_dir,
                                            tr("Settings (*.conf)"));
