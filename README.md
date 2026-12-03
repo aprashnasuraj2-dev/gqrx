@@ -57,11 +57,13 @@ load a configuration from the GUI or using the `-c` command line argument. See
 Basic half-duplex transmit support is available for AM, USB, LSB and NFM on a
 deliberately limited set of gr-osmosdr device identities:
 
-- UHD devices selected by a stable serial number or network address
+- single-channel UHD devices selected by a stable serial number or network
+  address; an explicit UHD subdevice selection is preserved
 - HackRF devices selected by a serial-number suffix
 - PlutoSDR through SoapySDR when selected by a stable URI, hostname or serial
 
-Transmit is fail-closed and opt-in. In **Configure I/O Devices**, enable
+Transmit is fail-closed and opt-in. Multi-channel UHD descriptors are rejected
+rather than guessing a channel mapping. In **Configure I/O Devices**, enable
 **Allow TX for this input device** for the current profile. The Transmit dock
 then provides a separate **Enable transmit** arming switch. RX-only,
 ambiguous, discovery-only and unstable device descriptors do not expose TX.

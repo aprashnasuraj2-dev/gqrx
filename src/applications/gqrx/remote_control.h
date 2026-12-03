@@ -181,9 +181,9 @@ private:
 
     struct pending_ptt {
         QPointer<QTcpSocket> socket;
-        bool keyed;
-        quint64 owner;
-        bool dispatched;
+        bool keyed = false;
+        quint64 owner = 0U;
+        bool dispatched = false;
     };
 
     std::map<QTcpSocket*, quint64> rc_ptt_owners;

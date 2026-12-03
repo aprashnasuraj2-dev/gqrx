@@ -70,7 +70,8 @@ Supported commands:
     Each remote connection owns only the TX epoch that it keyed. A different
     client cannot dekey it. Disconnecting or stopping the remote-control server
     automatically requests RX restoration for a remotely owned TX epoch.
-    TX must first be enabled in the Transmit dock and is rejected for
+    TX must first be allowed for the current input profile in Configure I/O
+    Devices and then armed in the Transmit dock. PTT is rejected for
     unsupported/ambiguous devices or while an LNB/transverter LO is configured.
  q|Q
     Close connection
@@ -107,9 +108,11 @@ Reply:
 
 
 Transmit safety notes:
- - TX is disabled by default and must be explicitly enabled in the Transmit dock.
- - Supported initial device identities are fail-closed: UHD with stable serial/address,
-   HackRF with stable serial, and Soapy PlutoSDR with stable URI/hostname/serial.
+ - TX is disabled by default. The current input profile must explicitly allow TX
+   in Configure I/O Devices, and the Transmit dock has a separate arming switch.
+ - Supported initial device identities are fail-closed: single-channel UHD with
+   stable serial/address (preserving an explicit subdevice), HackRF with stable
+   serial suffix, and Soapy PlutoSDR with stable URI/hostname/serial.
  - The remote protocol does not advertise a generic TX frequency/power range in
    \\dump_state because the usable TX range and RF power are device-dependent and
    are not proven until the transmit sink is opened/configured.

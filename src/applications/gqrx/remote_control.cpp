@@ -1197,8 +1197,8 @@ bool RemoteControl::beginPttRequest(QTcpSocket *socket,
             return false;
         }
 
-        // A remote client may only release the TX epoch it owns. Local PTT
-        // uses owner 0 and cannot be dekeyed by a remote client.
+        // A remote client may only release the TX epoch it owns. The GUI uses
+        // a distinct owner ID, so a remote client cannot dekey local PTT.
         if (tx_remote_owner != owner)
         {
             immediate_answer = QString("RPRT 1\n");
