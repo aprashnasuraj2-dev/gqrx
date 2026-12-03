@@ -15,6 +15,8 @@
 
 #include "applications/gqrx/tx_settings.h"
 
+#include <gnuradio/basic_block.h>
+
 #include <memory>
 #include <string>
 
@@ -28,6 +30,9 @@ class tx_sink_device
 {
 public:
     virtual ~tx_sink_device() {}
+
+    /** Connectable GNU Radio sink block owned by this device session. */
+    virtual gr::basic_block_sptr graph_block() const = 0;
 
     virtual double set_sample_rate(double rate) = 0;
     virtual bool frequency_supported(double frequency_hz,
@@ -91,6 +96,7 @@ public:
     void release();
 
     bool owns_device() const;
+    gr::basic_block_sptr graph_block() const;
     const std::string &descriptor() const;
     const applied_configuration &applied() const;
 

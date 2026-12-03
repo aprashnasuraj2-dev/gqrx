@@ -5,6 +5,9 @@
 
 #include "test_check.h"
 
+#include <gnuradio/blocks/null_sink.h>
+#include <gnuradio/gr_complex.h>
+
 #include <algorithm>
 #include <cmath>
 #include <memory>
@@ -577,8 +580,14 @@ class fake_sink_device : public tx_sink_device
 {
 public:
     explicit fake_sink_device(fake_sink_state &state)
-        : d_state(state)
+        : d_state(state),
+          d_block(gr::blocks::null_sink::make(sizeof(gr_complex)))
     {
+    }
+
+    gr::basic_block_sptr graph_block() const override
+    {
+        return d_block;
     }
 
     double set_sample_rate(double) override
@@ -651,6 +660,7 @@ public:
 
 private:
     fake_sink_state &d_state;
+    gr::basic_block_sptr d_block;
 };
 
 class fake_sink_factory : public tx_sink_factory
@@ -721,6 +731,7 @@ static void test_sink_session_success()
     TEST_CHECK(result == tx_sink_session::acquire_result::acquired);
     TEST_CHECK(error.empty());
     TEST_CHECK(session.owns_device());
+    TEST_CHECK(static_cast<bool>(session.graph_block()));
     TEST_CHECK(session.descriptor() == "hackrf=abcdef");
     TEST_CHECK(state.opened_descriptor == "hackrf=abcdef");
     TEST_CHECK(state.open_calls == 1U);
@@ -744,6 +755,7 @@ static void test_sink_session_success()
 
     session.release();
     TEST_CHECK(!session.owns_device());
+    TEST_CHECK(!session.graph_block());
     TEST_CHECK(session.descriptor().empty());
     TEST_CHECK(session.applied().sample_rate == 0.0);
 

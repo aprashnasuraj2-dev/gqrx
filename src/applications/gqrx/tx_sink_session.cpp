@@ -34,6 +34,11 @@ public:
     {
     }
 
+    gr::basic_block_sptr graph_block() const override
+    {
+        return d_sink;
+    }
+
     double set_sample_rate(double rate) override
     {
         return d_sink->set_sample_rate(rate);
@@ -377,6 +382,11 @@ void tx_sink_session::release()
 bool tx_sink_session::owns_device() const
 {
     return static_cast<bool>(d_device);
+}
+
+gr::basic_block_sptr tx_sink_session::graph_block() const
+{
+    return d_device ? d_device->graph_block() : gr::basic_block_sptr();
 }
 
 const std::string &tx_sink_session::descriptor() const
