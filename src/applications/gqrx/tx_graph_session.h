@@ -19,6 +19,7 @@
 
 #include <gnuradio/basic_block.h>
 #include <gnuradio/blocks/multiply_const.h>
+#include <gnuradio/filter/fir_filter_blk.h>
 #include <gnuradio/top_block.h>
 
 #include <cstddef>
@@ -72,6 +73,8 @@ private:
     tx_audio_epoch_state_sptr d_audio_state;
     tx_audio_source_sptr d_audio_source;
     gr::blocks::multiply_const_ff::sptr d_mic_gain;
+    gr::filter::fir_filter_fff::sptr d_voice_filter;
+    std::size_t d_voice_filter_history;
     tx_baseband_sptr d_baseband;
     bool d_running;
 };

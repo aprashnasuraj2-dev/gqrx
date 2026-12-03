@@ -7,8 +7,11 @@
  */
 #include "applications/gqrx/tx_graph_session.h"
 
+#include <gnuradio/filter/firdes.h>
+
 #include <cmath>
 #include <exception>
+#include <vector>
 
 tx_graph_session::tx_graph_session()
     : d_top_block(),
@@ -16,6 +19,8 @@ tx_graph_session::tx_graph_session()
       d_audio_state(),
       d_audio_source(),
       d_mic_gain(),
+      d_voice_filter(),
+      d_voice_filter_history(0U),
       d_baseband(),
       d_running(false)
 {
@@ -103,6 +108,22 @@ bool tx_graph_session::build(const tx_settings &settings,
         d_audio_source = make_tx_audio_source(d_audio_state);
         d_mic_gain = gr::blocks::multiply_const_ff::make(
             static_cast<float>(settings.mic_gain));
+
+        // Enforce the same finite voice passband used by settings validation.
+        // Keeping this FIR inside the per-PTT graph gives every epoch fresh
+        // filter history, and its history is included in the software drain.
+        const std::vector<float> voice_taps = gr::filter::firdes::band_pass(
+            1.0,
+            settings.audio_rate,
+            settings.voice_low_hz,
+            settings.voice_high_hz,
+            tx_settings::voice_transition_hz);
+        if (voice_taps.empty())
+            throw std::runtime_error("TX voice filter returned no taps");
+        d_voice_filter = gr::filter::fir_filter_fff::make(1, voice_taps);
+        d_voice_filter_history =
+            voice_taps.size() > 1U ? voice_taps.size() - 1U : 0U;
+
         d_baseband = make_tx_baseband(
             mode,
             actual_output_rate,
@@ -110,7 +131,8 @@ bool tx_graph_session::build(const tx_settings &settings,
             settings.nfm_deviation_hz);
 
         d_top_block->connect(d_audio_source, 0, d_mic_gain, 0);
-        d_top_block->connect(d_mic_gain, 0, d_baseband, 0);
+        d_top_block->connect(d_mic_gain, 0, d_voice_filter, 0);
+        d_top_block->connect(d_voice_filter, 0, d_baseband, 0);
         d_top_block->connect(d_baseband, 0, d_sink, 0);
     }
     catch (const std::exception &exception)
@@ -133,7 +155,8 @@ bool tx_graph_session::start(std::string &error)
 {
     error.clear();
 
-    if (!d_top_block || !d_audio_state || !d_baseband || !d_sink)
+    if (!d_top_block || !d_audio_state || !d_voice_filter ||
+        !d_baseband || !d_sink)
     {
         error = "TX graph start requested before build";
         return false;
@@ -233,6 +256,8 @@ void tx_graph_session::release()
         return;
 
     d_baseband.reset();
+    d_voice_filter.reset();
+    d_voice_filter_history = 0U;
     d_mic_gain.reset();
     d_audio_source.reset();
     d_audio_state.reset();
@@ -252,7 +277,9 @@ bool tx_graph_session::running() const
 
 std::size_t tx_graph_session::drain_input_samples() const
 {
-    return d_baseband ? d_baseband->drain_input_samples() : 0U;
+    return d_baseband
+        ? d_voice_filter_history + d_baseband->drain_input_samples()
+        : 0U;
 }
 
 tx_audio_epoch_state_sptr tx_graph_session::audio_state() const

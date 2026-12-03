@@ -34,6 +34,32 @@ static std::vector<float> audio(double hz, std::size_t count)
     return values;
 }
 
+static double tone_power(const std::vector<gr_complex> &samples,
+                         double sample_rate,
+                         double frequency,
+                         std::size_t start,
+                         std::size_t count)
+{
+    const double pi = 3.141592653589793238462643383279502884;
+    TEST_CHECK(start + count <= samples.size());
+
+    gr_complex accumulator(0.0f, 0.0f);
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        const double phase =
+            -2.0 * pi * frequency * static_cast<double>(i) / sample_rate;
+        const gr_complex oscillator(
+            static_cast<float>(std::cos(phase)),
+            static_cast<float>(std::sin(phase)));
+        accumulator += samples[start + i] * oscillator;
+    }
+
+    const double magnitude =
+        static_cast<double>(std::abs(accumulator)) /
+        static_cast<double>(count);
+    return magnitude * magnitude;
+}
+
 static std::vector<gr_complex> render_with_settings(
     const std::vector<float> &input,
     const tx_settings &settings)
@@ -135,6 +161,33 @@ static void test_microphone_gain_is_applied()
     TEST_CHECK(ratio > 0.45 && ratio < 0.55);
 }
 
+static void test_voice_passband_is_enforced()
+{
+    tx_settings settings = base_settings();
+    settings.modulation = tx_settings::mode::usb;
+    settings.mic_gain = 1.0;
+
+    const auto in_band = render_with_settings(audio(1000.0, 4096U), settings);
+    const auto out_of_band = render_with_settings(audio(8000.0, 4096U), settings);
+
+    const std::size_t start = 3000U;
+    const std::size_t count = 2500U;
+    TEST_CHECK(in_band.size() >= start + count);
+    TEST_CHECK(out_of_band.size() >= start + count);
+
+    const double wanted =
+        tone_power(in_band, 96000.0, 1000.0, start, count);
+    const double rejected =
+        tone_power(out_of_band, 96000.0, 8000.0, start, count);
+    TEST_CHECK(wanted > 0.0);
+    TEST_CHECK(rejected >= 0.0);
+
+    const double suppression_db =
+        10.0 * std::log10(
+            wanted / std::max(rejected, 1.0e-30));
+    TEST_CHECK(suppression_db >= 30.0);
+}
+
 static void test_epoch_isolation()
 {
     const std::vector<float> first_audio = audio(700.0, 512U);
@@ -160,6 +213,7 @@ int main()
 {
     test_build_contract();
     test_microphone_gain_is_applied();
+    test_voice_passband_is_enforced();
     test_epoch_isolation();
     std::cout << "tx graph session tests: PASS\n";
     return 0;

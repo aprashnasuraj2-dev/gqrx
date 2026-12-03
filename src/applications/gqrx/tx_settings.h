@@ -12,9 +12,9 @@ public:
     static constexpr double default_audio_rate = 48000.0;
     static constexpr double default_voice_low_hz = 300.0;
     static constexpr double default_voice_high_hz = 3000.0;
+    static constexpr double voice_transition_hz = 200.0;
     static constexpr double default_am_depth = 0.5;
     static constexpr double default_nfm_deviation_hz = 5000.0;
-    static constexpr double default_fm_preemphasis_tau = 75.0e-6;
 
     mode modulation = mode::nfm;
     double frequency_hz = 0.0;
@@ -26,7 +26,6 @@ public:
     double tx_gain = 0.0;
     double am_depth = default_am_depth;
     double nfm_deviation_hz = default_nfm_deviation_hz;
-    double fm_preemphasis_tau = default_fm_preemphasis_tau;
 
     bool validate(std::string &reason) const
     {
@@ -49,6 +48,9 @@ public:
             return fail(reason, "voice passband must be finite, positive and ordered");
         if (!(voice_high_hz < audio_rate / 2.0))
             return fail(reason, "voice passband exceeds audio Nyquist frequency");
+        if (!(voice_low_hz > voice_transition_hz) ||
+            !(voice_high_hz < audio_rate / 2.0 - voice_transition_hz))
+            return fail(reason, "voice passband leaves insufficient FIR transition margin");
 
         const double half_rate = sample_rate / 2.0;
         switch (modulation)
@@ -70,9 +72,6 @@ public:
         case mode::nfm:
             if (!positive_finite(nfm_deviation_hz))
                 return fail(reason, "NFM deviation must be finite and positive");
-            if (!(fm_preemphasis_tau >= 0.0) ||
-                !std::isfinite(fm_preemphasis_tau))
-                return fail(reason, "FM pre-emphasis time constant must be finite and non-negative");
             // Carson's rule gives a conservative occupied half-bandwidth.
             if (!(nfm_deviation_hz + voice_high_hz < half_rate))
                 return fail(reason, "TX sample rate is too low for configured NFM deviation and audio bandwidth");

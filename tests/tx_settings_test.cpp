@@ -103,6 +103,11 @@ static void test_invalid_common_values()
     TEST_CHECK(!settings.validate(reason));
 
     settings = valid_settings(tx_settings::mode::usb);
+    settings.voice_low_hz = tx_settings::voice_transition_hz;
+    TEST_CHECK(!settings.validate(reason));
+    TEST_CHECK(reason.find("transition margin") != std::string::npos);
+
+    settings = valid_settings(tx_settings::mode::usb);
     settings.modulation = static_cast<tx_settings::mode>(99);
     TEST_CHECK(!settings.validate(reason));
     TEST_CHECK(reason == "unsupported TX modulation mode");
@@ -118,27 +123,20 @@ static void test_mode_specific_validation()
     TEST_CHECK(!am.validate(reason));
     am = valid_settings(tx_settings::mode::am);
     am.nfm_deviation_hz = nan;
-    am.fm_preemphasis_tau = -1.0;
     TEST_CHECK(am.validate(reason));
 
     auto usb = valid_settings(tx_settings::mode::usb);
     usb.am_depth = nan;
     usb.nfm_deviation_hz = nan;
-    usb.fm_preemphasis_tau = -1.0;
     TEST_CHECK(usb.validate(reason));
 
     auto lsb = valid_settings(tx_settings::mode::lsb);
     lsb.am_depth = 2.0;
     lsb.nfm_deviation_hz = -1.0;
-    lsb.fm_preemphasis_tau = nan;
     TEST_CHECK(lsb.validate(reason));
 
     auto nfm = valid_settings(tx_settings::mode::nfm);
     nfm.nfm_deviation_hz = nan;
-    TEST_CHECK(!nfm.validate(reason));
-
-    nfm = valid_settings(tx_settings::mode::nfm);
-    nfm.fm_preemphasis_tau = -1.0;
     TEST_CHECK(!nfm.validate(reason));
 
     nfm = valid_settings(tx_settings::mode::nfm);
