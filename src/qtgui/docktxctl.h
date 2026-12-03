@@ -41,9 +41,13 @@ public:
 signals:
     void pttRequested(bool keyed);
     void enabledChanged(bool enabled);
+    void micGainChanged(double value);
+    void txGainChanged(double value);
 
 public slots:
     void togglePtt();
+    void setMicGain(double value);
+    void setTxGain(double value);
 
 private:
     void refreshControls();
