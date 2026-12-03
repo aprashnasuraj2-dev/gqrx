@@ -1160,7 +1160,7 @@ void MainWindow::suspendReceiverForTx()
     uiDockAudio->setEnabled(false);
     uiDockFft->setEnabled(false);
     uiDockBookmarks->setEnabled(false);
-    uiDockRDS->setEnabled(false);
+    uiDockRDS->QDockWidget::setEnabled(false);
     iq_tool->setEnabled(false);
     remote->setTxSuspended(true);
 
@@ -1179,7 +1179,7 @@ void MainWindow::resumeReceiverAfterTx()
     uiDockAudio->setEnabled(true);
     uiDockFft->setEnabled(true);
     uiDockBookmarks->setEnabled(true);
-    uiDockRDS->setEnabled(true);
+    uiDockRDS->QDockWidget::setEnabled(true);
     iq_tool->setEnabled(true);
 
     if (d_tx_dec_timer_active)
