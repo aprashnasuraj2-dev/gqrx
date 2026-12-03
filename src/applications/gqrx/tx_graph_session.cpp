@@ -11,6 +11,7 @@
 
 #include <cmath>
 #include <exception>
+#include <stdexcept>
 #include <vector>
 
 tx_graph_session::tx_graph_session()
@@ -199,7 +200,9 @@ bool tx_graph_session::finish(std::string &error)
 
     try
     {
-        d_audio_state->request_drain(d_baseband->drain_input_samples());
+        // Drain every finite DSP stage in this epoch, including the voice
+        // FIR history and the modulation/resampler history.
+        d_audio_state->request_drain(drain_input_samples());
         d_top_block->wait();
         d_running = false;
 
