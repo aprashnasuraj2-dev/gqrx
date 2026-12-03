@@ -226,6 +226,57 @@ void test_deferred_owner_aware_ptt()
     }));
 }
 
+void test_disconnect_while_key_pending_reports_owner()
+{
+    RemoteControl remote;
+    const quint16 port = reserve_port();
+    remote.setPort(port);
+    remote.setHosts(QStringList() << "127.0.0.1");
+    remote.setTxAvailable(true);
+    remote.start_server();
+
+    quint64 request_id = 0U;
+    quint64 owner_id = 0U;
+    quint64 disconnected_owner = 0U;
+
+    QObject::connect(
+        &remote,
+        &RemoteControl::pttRequested,
+        [&](bool keyed, quint64 request, quint64 owner) {
+            TEST_CHECK(keyed);
+            request_id = request;
+            owner_id = owner;
+        });
+    QObject::connect(
+        &remote,
+        &RemoteControl::pttOwnerDisconnected,
+        [&](quint64 owner) {
+            disconnected_owner = owner;
+        });
+
+    QTcpSocket socket;
+    connect_client(socket, port);
+    TEST_CHECK(socket.write("T 1\n") == 4);
+    TEST_CHECK(socket.flush());
+    TEST_CHECK(spin_until([&]() {
+        return request_id != 0U && owner_id != 0U;
+    }));
+
+    // Vanish before hardware keying reports completion. The application layer
+    // relies on this owner-loss signal to latch an automatic unkey behind the
+    // in-flight key transition.
+    socket.disconnectFromHost();
+    TEST_CHECK(spin_until([&]() {
+        return disconnected_owner == owner_id;
+    }));
+
+    // Late completion must be safe even though the reply socket no longer
+    // exists. MainWindow owns the subsequent automatic-dekey policy.
+    remote.completePtt(request_id, true, true, QString());
+    remote.setTxState(false, false, 0U);
+    remote.stop_server();
+}
+
 void test_release_queued_behind_key_transition()
 {
     RemoteControl remote;
@@ -352,6 +403,7 @@ int main(int argc, char **argv)
 {
     QCoreApplication app(argc, argv);
     test_deferred_owner_aware_ptt();
+    test_disconnect_while_key_pending_reports_owner();
     test_release_queued_behind_key_transition();
     return 0;
 }
