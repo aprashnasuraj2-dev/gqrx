@@ -18,6 +18,7 @@
 #include "dsp/tx_baseband.h"
 
 #include <gnuradio/basic_block.h>
+#include <gnuradio/blocks/multiply_const.h>
 #include <gnuradio/top_block.h>
 
 #include <cstddef>
@@ -70,6 +71,7 @@ private:
     gr::basic_block_sptr d_sink;
     tx_audio_epoch_state_sptr d_audio_state;
     tx_audio_source_sptr d_audio_source;
+    gr::blocks::multiply_const_ff::sptr d_mic_gain;
     tx_baseband_sptr d_baseband;
     bool d_running;
 };

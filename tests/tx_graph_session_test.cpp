@@ -34,7 +34,9 @@ static std::vector<float> audio(double hz, std::size_t count)
     return values;
 }
 
-static std::vector<gr_complex> render(const std::vector<float> &input)
+static std::vector<gr_complex> render_with_settings(
+    const std::vector<float> &input,
+    const tx_settings &settings)
 {
     tx_graph_session graph;
     const auto state = make_tx_audio_epoch_state(8192U, 32U);
@@ -43,7 +45,7 @@ static std::vector<gr_complex> render(const std::vector<float> &input)
 
     const auto sink = gr::blocks::vector_sink_c::make();
     std::string error;
-    TEST_CHECK(graph.build(base_settings(), 96000.0, sink, state, error));
+    TEST_CHECK(graph.build(settings, 96000.0, sink, state, error));
     TEST_CHECK(error.empty());
     TEST_CHECK(graph.built());
     TEST_CHECK(graph.drain_input_samples() > 0U);
@@ -67,6 +69,11 @@ static std::vector<gr_complex> render(const std::vector<float> &input)
     return out;
 }
 
+static std::vector<gr_complex> render(const std::vector<float> &input)
+{
+    return render_with_settings(input, base_settings());
+}
+
 static void test_build_contract()
 {
     tx_graph_session graph;
@@ -85,6 +92,47 @@ static void test_build_contract()
 
     TEST_CHECK(!graph.build(settings, 96000.0, gr::basic_block_sptr(), state, error));
     TEST_CHECK(error.find("sink") != std::string::npos);
+}
+
+static void test_microphone_gain_is_applied()
+{
+    std::vector<float> input(1024U, 0.0f);
+    const double pi = 3.141592653589793238462643383279502884;
+    for (std::size_t i = 0; i < input.size(); ++i)
+        input[i] = 0.8f * std::sin(
+            static_cast<float>(2.0 * pi * 1000.0 * i / 48000.0));
+
+    tx_settings full = base_settings();
+    full.modulation = tx_settings::mode::am;
+    full.sample_rate = 96000.0;
+    full.mic_gain = 1.0;
+
+    tx_settings half = full;
+    half.mic_gain = 0.5;
+
+    const auto out_full = render_with_settings(input, full);
+    const auto out_half = render_with_settings(input, half);
+    TEST_CHECK(!out_full.empty());
+    TEST_CHECK(out_full.size() == out_half.size());
+
+    auto swing = [](const std::vector<gr_complex> &samples) {
+        double minimum = 1.0e9;
+        double maximum = -1.0e9;
+        for (const auto &sample : samples)
+        {
+            const double value = static_cast<double>(sample.real());
+            minimum = std::min(minimum, value);
+            maximum = std::max(maximum, value);
+        }
+        return maximum - minimum;
+    };
+
+    const double full_swing = swing(out_full);
+    const double half_swing = swing(out_half);
+    TEST_CHECK(full_swing > 0.0);
+    TEST_CHECK(half_swing > 0.0);
+    const double ratio = half_swing / full_swing;
+    TEST_CHECK(ratio > 0.45 && ratio < 0.55);
 }
 
 static void test_epoch_isolation()
@@ -111,6 +159,7 @@ static void test_epoch_isolation()
 int main()
 {
     test_build_contract();
+    test_microphone_gain_is_applied();
     test_epoch_isolation();
     std::cout << "tx graph session tests: PASS\n";
     return 0;

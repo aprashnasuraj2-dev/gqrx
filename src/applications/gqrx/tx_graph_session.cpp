@@ -15,6 +15,7 @@ tx_graph_session::tx_graph_session()
       d_sink(),
       d_audio_state(),
       d_audio_source(),
+      d_mic_gain(),
       d_baseband(),
       d_running(false)
 {
@@ -100,13 +101,16 @@ bool tx_graph_session::build(const tx_settings &settings,
         d_sink = sink;
         d_audio_state = audio_state;
         d_audio_source = make_tx_audio_source(d_audio_state);
+        d_mic_gain = gr::blocks::multiply_const_ff::make(
+            static_cast<float>(settings.mic_gain));
         d_baseband = make_tx_baseband(
             mode,
             actual_output_rate,
             settings.am_depth,
             settings.nfm_deviation_hz);
 
-        d_top_block->connect(d_audio_source, 0, d_baseband, 0);
+        d_top_block->connect(d_audio_source, 0, d_mic_gain, 0);
+        d_top_block->connect(d_mic_gain, 0, d_baseband, 0);
         d_top_block->connect(d_baseband, 0, d_sink, 0);
     }
     catch (const std::exception &exception)
@@ -229,6 +233,7 @@ void tx_graph_session::release()
         return;
 
     d_baseband.reset();
+    d_mic_gain.reset();
     d_audio_source.reset();
     d_audio_state.reset();
     d_sink.reset();
