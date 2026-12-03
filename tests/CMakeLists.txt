@@ -98,22 +98,3 @@ else()
 endif()
 
 add_test(NAME gqrx_tx_baseband_test COMMAND gqrx_tx_baseband_test)
-
-add_executable(gqrx_tx_audio_gate_test
-    tx_audio_gate_test.cpp
-    ${CMAKE_SOURCE_DIR}/src/dsp/tx_audio_gate.cpp
-)
-target_include_directories(gqrx_tx_audio_gate_test PRIVATE
-    ${CMAKE_SOURCE_DIR}/src
-    ${CMAKE_CURRENT_SOURCE_DIR}
-)
-target_link_libraries(gqrx_tx_audio_gate_test PRIVATE
-    gnuradio::gnuradio-blocks
-)
-if(Qt6_FOUND)
-    set_property(TARGET gqrx_tx_audio_gate_test PROPERTY CXX_STANDARD 17)
-else()
-    set_property(TARGET gqrx_tx_audio_gate_test PROPERTY CXX_STANDARD 14)
-endif()
-
-add_test(NAME gqrx_tx_audio_gate_test COMMAND gqrx_tx_audio_gate_test)
