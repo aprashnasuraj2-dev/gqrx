@@ -2,8 +2,8 @@
 #include "test_check.h"
 #include "tx_dsp_reference.h"
 
-#include <gnuradio/blocks/vector_sink_c.h>
-#include <gnuradio/blocks/vector_source_f.h>
+#include <gnuradio/blocks/vector_sink.h>
+#include <gnuradio/blocks/vector_source.h>
 #include <gnuradio/top_block.h>
 
 #include <algorithm>
