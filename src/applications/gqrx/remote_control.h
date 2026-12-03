@@ -31,6 +31,7 @@
 #include <QTcpSocket>
 #include <QPointer>
 #include <QtNetwork>
+#include <map>
 #include <set>
 
 /* For gain_t and gain_list_t */
