@@ -13,6 +13,7 @@
 #ifndef TX_TRANSITION_H
 #define TX_TRANSITION_H
 
+#include <cstdint>
 #include <string>
 
 /** Operations that transfer exclusive ownership between RX and TX. */
@@ -51,20 +52,30 @@ public:
         fault
     };
 
+    typedef std::uint64_t owner_id;
+    static constexpr owner_id no_owner = 0;
+
     explicit tx_transition(tx_transition_ops &ops) :
         d_ops(ops),
-        d_state(state::rx)
+        d_state(state::rx),
+        d_owner(no_owner)
     {
     }
 
     state current_state() const { return d_state; }
+    owner_id owner() const { return d_owner; }
     const std::string &last_error() const { return d_error; }
 
-    bool key()
+    bool key(owner_id owner)
     {
-        if (d_state != state::rx)
-            return reject("PTT requested outside RX state");
+        if (owner == no_owner)
+            return reject("PTT requester has no owner identity");
+        if (d_state == state::tx && d_owner == owner)
+            return true;
+        if (d_state != state::rx || d_owner != no_owner)
+            return reject("PTT requested while transmitter is owned or unavailable");
 
+        d_owner = owner;
         d_state = state::switching_to_tx;
         d_error.clear();
         std::string error;
@@ -93,10 +104,14 @@ public:
         return true;
     }
 
-    bool unkey()
+    bool unkey(owner_id owner)
     {
-        if (d_state != state::tx)
-            return reject("PTT release requested outside TX state");
+        if (owner == no_owner)
+            return reject("PTT release has no owner identity");
+        if (d_state == state::rx && d_owner == no_owner)
+            return true;
+        if (d_state != state::tx || d_owner != owner)
+            return reject("PTT release requested by non-owner or outside TX state");
 
         d_state = state::switching_to_rx;
         d_error.clear();
@@ -112,6 +127,7 @@ public:
             return enter_fault("start RX failed after TX release: " + error);
 
         d_state = state::rx;
+        d_owner = no_owner;
         return true;
     }
 
@@ -126,6 +142,7 @@ private:
 
         d_error = primary;
         d_state = state::rx;
+        d_owner = no_owner;
         return false;
     }
 
@@ -144,6 +161,7 @@ private:
 
     tx_transition_ops &d_ops;
     state d_state;
+    owner_id d_owner;
     std::string d_error;
 };
 

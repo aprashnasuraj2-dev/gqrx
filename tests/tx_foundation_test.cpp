@@ -155,49 +155,70 @@ static void test_transitions()
 {
     fake_ops ok;
     tx_transition transition(ok);
-    assert(!transition.unkey() && transition.current_state() == tx_transition::state::rx);
+    assert(transition.unkey(1) && transition.current_state() == tx_transition::state::rx);
     for (int i = 0; i < 1000; ++i) {
-        assert(transition.key());
+        assert(transition.key(1));
         assert(transition.current_state() == tx_transition::state::tx);
         invariant(ok);
-        assert(transition.unkey());
+        assert(transition.unkey(1));
         assert(transition.current_state() == tx_transition::state::rx);
         invariant(ok);
     }
 
     for (auto failure : {fake_ops::op::stop_rx, fake_ops::op::release_rx}) {
         fake_ops ops; ops.fail_first = failure; tx_transition t(ops);
-        assert(!t.key() && t.current_state() == tx_transition::state::fault);
+        assert(!t.key(1) && t.current_state() == tx_transition::state::fault);
+        assert(t.owner() == 1);
         invariant(ops);
     }
 
     {
         fake_ops ops; ops.fail_first = fake_ops::op::acquire_tx; tx_transition t(ops);
-        assert(!t.key() && t.current_state() == tx_transition::state::rx);
+        assert(!t.key(1) && t.current_state() == tx_transition::state::rx);
+        assert(t.owner() == tx_transition::no_owner);
         assert(ops.rx_owned && ops.rx_running && !ops.tx_owned && !ops.tx_running);
     }
     {
         fake_ops ops; ops.fail_first = fake_ops::op::start_tx; tx_transition t(ops);
-        assert(!t.key() && t.current_state() == tx_transition::state::rx);
+        assert(!t.key(1) && t.current_state() == tx_transition::state::rx);
+        assert(t.owner() == tx_transition::no_owner);
         assert(ops.rx_owned && ops.rx_running && !ops.tx_owned && !ops.tx_running);
     }
     {
         fake_ops ops; ops.fail_first = fake_ops::op::start_tx; ops.fail_second = fake_ops::op::release_tx; tx_transition t(ops);
-        assert(!t.key() && t.current_state() == tx_transition::state::fault);
+        assert(!t.key(1) && t.current_state() == tx_transition::state::fault);
         invariant(ops);
     }
 
     for (auto recovery : {fake_ops::op::acquire_rx, fake_ops::op::start_rx}) {
         fake_ops ops; ops.fail_first = fake_ops::op::acquire_tx; ops.fail_second = recovery; tx_transition t(ops);
-        assert(!t.key() && t.current_state() == tx_transition::state::fault);
+        assert(!t.key(1) && t.current_state() == tx_transition::state::fault);
         invariant(ops);
     }
 
     for (auto failure : {fake_ops::op::stop_tx, fake_ops::op::release_tx,
                          fake_ops::op::acquire_rx, fake_ops::op::start_rx}) {
-        fake_ops ops; tx_transition t(ops); assert(t.key()); ops.fail_first = failure;
-        assert(!t.unkey() && t.current_state() == tx_transition::state::fault);
+        fake_ops ops; tx_transition t(ops); assert(t.key(1)); ops.fail_first = failure;
+        assert(!t.unkey(1) && t.current_state() == tx_transition::state::fault);
+        assert(t.owner() == 1);
         invariant(ops);
+    }
+
+    {
+        fake_ops ops;
+        tx_transition t(ops);
+        assert(!t.key(tx_transition::no_owner));
+        assert(t.owner() == tx_transition::no_owner);
+        assert(t.key(101));
+        assert(t.owner() == 101);
+        assert(t.key(101));
+        assert(!t.key(202));
+        assert(!t.unkey(202));
+        assert(t.current_state() == tx_transition::state::tx);
+        assert(t.owner() == 101);
+        assert(t.unkey(101));
+        assert(t.owner() == tx_transition::no_owner);
+        assert(t.unkey(101));
     }
 }
 
