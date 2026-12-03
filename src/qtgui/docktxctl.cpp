@@ -68,6 +68,14 @@ DockTxCtl::DockTxCtl(QWidget *parent)
                 refreshControls();
                 emit enabledChanged(enabled);
             });
+    connect(d_mic_gain, &QSlider::valueChanged, this,
+            [this](int value) {
+                emit micGainChanged(static_cast<double>(value) / 100.0);
+            });
+    connect(d_tx_gain, &QSlider::valueChanged, this,
+            [this](int value) {
+                emit txGainChanged(static_cast<double>(value) / 100.0);
+            });
     connect(d_ptt, &QPushButton::toggled, this,
             [this](bool keyed) {
                 if (d_busy || !d_supported || !d_enabled->isChecked())
@@ -196,6 +204,20 @@ void DockTxCtl::togglePtt()
     if (d_busy || !d_supported || !d_enabled->isChecked())
         return;
     d_ptt->setChecked(!d_ptt->isChecked());
+}
+
+void DockTxCtl::setMicGain(double value)
+{
+    const int slider_value =
+        qBound(0, static_cast<int>(value * 100.0 + 0.5), 100);
+    d_mic_gain->setValue(slider_value);
+}
+
+void DockTxCtl::setTxGain(double value)
+{
+    const int slider_value =
+        qBound(0, static_cast<int>(value * 100.0 + 0.5), 100);
+    d_tx_gain->setValue(slider_value);
 }
 
 void DockTxCtl::refreshControls()
