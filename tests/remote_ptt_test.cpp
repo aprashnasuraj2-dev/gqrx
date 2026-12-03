@@ -102,8 +102,8 @@ void test_deferred_owner_aware_ptt()
     connect_client(first, port);
     connect_client(second, port);
 
-    // Hamlib RFPOWER and MICGAIN are normalized [0,1] controls. They are
-    // writable only while the TX runtime is idle.
+    // MICGAIN is a normalized [0,1] control. RFPOWER remains unsupported
+    // because hardware gain is not calibrated RF output power.
     remote.setTxMicGain(0.5);
     TEST_CHECK(send_and_read(first, "l RFPOWER\n") == QByteArray("RPRT 1\n"));
     TEST_CHECK(send_and_read(first, "L RFPOWER 0.700\n") ==
