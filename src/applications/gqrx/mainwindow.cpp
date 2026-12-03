@@ -2720,6 +2720,13 @@ void MainWindow::on_actionLoadSettings_triggered()
 /** Save configuration activated by user. */
 void MainWindow::on_actionSaveSettings_triggered()
 {
+    // Save As implicitly reloads the copied profile. While TX owns the SDR,
+    // loadConfig() correctly refuses that hardware mutation, so allowing the
+    // copy first would report a misleading partial success. Keep configuration
+    // persistence serialized with the same ownership gate as Load/I/O Config.
+    if (d_tx_suspended)
+        return;
+
     auto cfgfile = QFileDialog::getSaveFileName(this, tr("Save settings"),
                                            m_last_dir.isEmpty() ? m_cfg_dir : m_last_dir,
                                            tr("Settings (*.conf)"));
