@@ -198,3 +198,30 @@ else()
 endif()
 
 add_test(NAME gqrx_remote_ptt_test COMMAND gqrx_remote_ptt_test)
+
+
+add_executable(gqrx_docktxctl_test
+    docktxctl_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/qtgui/docktxctl.cpp
+    ${CMAKE_SOURCE_DIR}/src/qtgui/docktxctl.h
+)
+target_include_directories(gqrx_docktxctl_test PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+)
+if(Qt6_FOUND)
+    target_link_libraries(gqrx_docktxctl_test PRIVATE
+        Qt6::Core
+        Qt6::Widgets
+    )
+    set_property(TARGET gqrx_docktxctl_test PROPERTY CXX_STANDARD 17)
+else()
+    target_link_libraries(gqrx_docktxctl_test PRIVATE
+        Qt5::Core
+        Qt5::Widgets
+    )
+    set_property(TARGET gqrx_docktxctl_test PROPERTY CXX_STANDARD 14)
+endif()
+
+add_test(NAME gqrx_docktxctl_test COMMAND gqrx_docktxctl_test)
+set_tests_properties(gqrx_docktxctl_test PROPERTIES
+    ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
