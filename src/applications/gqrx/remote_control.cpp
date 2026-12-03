@@ -59,6 +59,8 @@ RemoteControl::RemoteControl(QObject *parent) :
     tx_active = false;
     tx_transition_busy = false;
     tx_fault = false;
+    tx_mic_gain = 0.5;
+    tx_rf_power = 0.25;
     tx_remote_owner = 0U;
     next_ptt_request_id = 1U;
     next_ptt_owner_id = 100U;
@@ -193,6 +195,12 @@ void RemoteControl::setTxFault(bool fault)
     tx_fault = fault;
     if (fault)
         tx_transition_busy = false;
+}
+
+void RemoteControl::setTxLevels(double mic_gain, double rf_power)
+{
+    tx_mic_gain = std::max(0.0, std::min(1.0, mic_gain));
+    tx_rf_power = std::max(0.0, std::min(1.0, rf_power));
 }
 
 void RemoteControl::completePtt(quint64 request_id,
@@ -803,7 +811,11 @@ QString RemoteControl::cmd_get_level(QStringList cmdlist)
         QStringList names;
         for(auto &g : gains)
             names.push_back(QString("%1_GAIN").arg(QString::fromStdString(g.name)));
-        answer = QString("SQL STRENGTH AF %1\n").arg(names.join(" "));
+        const QString tx_levels =
+            tx_available ? QString(" RFPOWER MICGAIN") : QString();
+        answer = QString("SQL STRENGTH AF %1%2\n")
+                     .arg(names.join(" "))
+                     .arg(tx_levels);
     }
     else if (lvl.compare("STRENGTH", Qt::CaseInsensitive) == 0 || lvl.isEmpty())
     {
@@ -816,6 +828,18 @@ QString RemoteControl::cmd_get_level(QStringList cmdlist)
     else if (lvl.compare("AF", Qt::CaseInsensitive) == 0)
     {
         answer = QString("%1\n").arg((double)audio_gain, 0, 'f', 1);
+    }
+    else if (lvl.compare("RFPOWER", Qt::CaseInsensitive) == 0)
+    {
+        answer = (tx_available && !tx_fault)
+            ? QString("%1\n").arg(tx_rf_power, 0, 'f', 3)
+            : QString("RPRT 1\n");
+    }
+    else if (lvl.compare("MICGAIN", Qt::CaseInsensitive) == 0)
+    {
+        answer = (tx_available && !tx_fault)
+            ? QString("%1\n").arg(tx_mic_gain, 0, 'f', 3)
+            : QString("RPRT 1\n");
     }
     else if (lvl.endsWith("_GAIN"))
     {
@@ -849,7 +873,11 @@ QString RemoteControl::cmd_set_level(QStringList cmdlist)
         QStringList names;
         for(auto &g : gains)
             names.push_back(QString("%1_GAIN").arg(QString::fromStdString(g.name)));
-        answer = QString("SQL AF %1\n").arg(names.join(" "));
+        const QString tx_levels =
+            tx_available ? QString(" RFPOWER MICGAIN") : QString();
+        answer = QString("SQL AF %1%2\n")
+                     .arg(names.join(" "))
+                     .arg(tx_levels);
     }
     else if (lvl.compare("SQL", Qt::CaseInsensitive) == 0)
     {
@@ -879,6 +907,29 @@ QString RemoteControl::cmd_set_level(QStringList cmdlist)
         else
         {
             answer = QString("RPRT 1\n");
+        }
+    }
+    else if (lvl.compare("RFPOWER", Qt::CaseInsensitive) == 0 ||
+             lvl.compare("MICGAIN", Qt::CaseInsensitive) == 0)
+    {
+        bool ok = false;
+        const double value = cmdlist.value(2, "ERR").toDouble(&ok);
+        if (!ok || value < 0.0 || value > 1.0 ||
+            !tx_available || tx_active || tx_transition_busy || tx_fault)
+        {
+            answer = QString("RPRT 1\n");
+        }
+        else if (lvl.compare("RFPOWER", Qt::CaseInsensitive) == 0)
+        {
+            tx_rf_power = value;
+            emit txRfPowerChanged(value);
+            answer = QString("RPRT 0\n");
+        }
+        else
+        {
+            tx_mic_gain = value;
+            emit txMicGainChanged(value);
+            answer = QString("RPRT 0\n");
         }
     }
     else if (lvl.endsWith("_GAIN"))
