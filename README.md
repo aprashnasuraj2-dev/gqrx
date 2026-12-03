@@ -82,6 +82,12 @@ start of speech; older audio is dropped if that bound is exceeded to cap
 latency. The TX gain control maps to the device's reported gain range; it is
 not a calibrated RF power control.
 
+PTT is rejected while RX WAV audio recording is active. GNU Radio closes a WAV
+sink when the RX top block stops, and the supported GNU Radio 3.8 API has no
+portable append/reopen operation, so silently handing the SDR to TX would
+terminate the user's recording. Stop WAV recording before keying. I/Q recording
+has a separate source-topology handoff and is preserved.
+
 Before transmitting on an antenna, validate the exact hardware/driver
 combination into a suitable dummy load. In particular, verify RX-to-TX and
 TX-to-RX switching, center frequency, sample-rate restoration, gain restoration,

@@ -212,6 +212,17 @@ bool receiver::snapshot_input_source(input_source_state &state,
             error = "RX source has no verified live device descriptor";
             return false;
         }
+
+        // GNU Radio wavfile_sink closes its file when the top block stops and
+        // GNU Radio 3.8 has no portable append/reopen API. A TX handoff would
+        // therefore silently terminate an active RX WAV recording. Reject in
+        // side-effect-free preflight so the recording and RX graph stay live.
+        if (d_recording_wav)
+        {
+            error = "TX handoff is disabled while RX WAV recording is active";
+            return false;
+        }
+
         if (d_decim == 0U)
         {
             error = "RX decimation is zero";
