@@ -32,23 +32,30 @@ public:
     static backend classify(const std::map<std::string, std::string> &args,
                             std::string &reason)
     {
-        static const char *const sink_keys[] = {
-            "uhd", "hackrf", "bladerf", "soapy", "redpitaya",
-            "freesrp", "xtrx", "file"
+        // A configured RX descriptor must identify exactly one gr-osmosdr
+        // source backend before we can reason about same-device TX. Counting
+        // only TX-capable keys is unsafe: e.g. "rtl=0,hackrf=<serial>" would
+        // otherwise appear to name one transmitter even though the RX
+        // descriptor itself is ambiguous.
+        static const char *const source_keys[] = {
+            "file", "fcd", "rtl", "rtl_tcp", "uhd", "miri", "sdrplay",
+            "hackrf", "bladerf", "rfspace", "sdr-iq", "sdr-ip", "netsdr",
+            "cloudiq", "cloudsdr", "airspy", "airspyhf", "soapy",
+            "redpitaya", "freesrp", "xtrx"
         };
 
-        unsigned int sink_key_count = 0;
-        for (const char *key : sink_keys)
+        unsigned int source_key_count = 0;
+        for (const char *key : source_keys)
         {
             if (args.count(key) != 0)
-                ++sink_key_count;
+                ++source_key_count;
         }
 
-        if (sink_key_count != 1)
+        if (source_key_count != 1)
         {
-            reason = sink_key_count == 0
-                ? "device has no explicit TX backend"
-                : "device string contains multiple TX backend keys";
+            reason = source_key_count == 0
+                ? "device has no explicit RX backend"
+                : "device string contains multiple RX backend keys";
             return backend::unsupported;
         }
 
