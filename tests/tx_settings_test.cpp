@@ -70,9 +70,10 @@ static void test_sample_rate_guards()
     TEST_CHECK(nfm.validate(reason));
 }
 
-static void test_invalid_physical_values()
+static void test_invalid_common_values()
 {
     std::string reason;
+
     auto settings = valid_settings(tx_settings::mode::usb);
     settings.frequency_hz = 0.0;
     TEST_CHECK(!settings.validate(reason));
@@ -86,13 +87,48 @@ static void test_invalid_physical_values()
     settings.voice_high_hz = 3000.0;
     TEST_CHECK(!settings.validate(reason));
 
-    settings = valid_settings(tx_settings::mode::am);
-    settings.am_depth = 1.0;
+    settings = valid_settings(tx_settings::mode::usb);
+    settings.modulation = static_cast<tx_settings::mode>(99);
     TEST_CHECK(!settings.validate(reason));
+    TEST_CHECK(reason == "unsupported TX modulation mode");
+}
 
-    settings = valid_settings(tx_settings::mode::nfm);
-    settings.nfm_deviation_hz = std::numeric_limits<double>::quiet_NaN();
-    TEST_CHECK(!settings.validate(reason));
+static void test_mode_specific_validation()
+{
+    std::string reason;
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+
+    auto am = valid_settings(tx_settings::mode::am);
+    am.am_depth = 1.0;
+    TEST_CHECK(!am.validate(reason));
+    am = valid_settings(tx_settings::mode::am);
+    am.nfm_deviation_hz = nan;
+    am.fm_preemphasis_tau = -1.0;
+    TEST_CHECK(am.validate(reason));
+
+    auto usb = valid_settings(tx_settings::mode::usb);
+    usb.am_depth = nan;
+    usb.nfm_deviation_hz = nan;
+    usb.fm_preemphasis_tau = -1.0;
+    TEST_CHECK(usb.validate(reason));
+
+    auto lsb = valid_settings(tx_settings::mode::lsb);
+    lsb.am_depth = 2.0;
+    lsb.nfm_deviation_hz = -1.0;
+    lsb.fm_preemphasis_tau = nan;
+    TEST_CHECK(lsb.validate(reason));
+
+    auto nfm = valid_settings(tx_settings::mode::nfm);
+    nfm.nfm_deviation_hz = nan;
+    TEST_CHECK(!nfm.validate(reason));
+
+    nfm = valid_settings(tx_settings::mode::nfm);
+    nfm.fm_preemphasis_tau = -1.0;
+    TEST_CHECK(!nfm.validate(reason));
+
+    nfm = valid_settings(tx_settings::mode::nfm);
+    nfm.am_depth = nan;
+    TEST_CHECK(nfm.validate(reason));
 }
 
 static void test_gain_mapping()
@@ -114,7 +150,8 @@ int main()
     test_defaults_and_modes();
     test_normalized_controls();
     test_sample_rate_guards();
-    test_invalid_physical_values();
+    test_invalid_common_values();
+    test_mode_specific_validation();
     test_gain_mapping();
     std::cout << "tx settings tests: PASS\n";
     return 0;
