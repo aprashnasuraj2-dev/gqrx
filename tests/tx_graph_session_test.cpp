@@ -21,7 +21,7 @@
 #include "applications/gqrx/tx_graph_session.h"
 #include "test_check.h"
 
-#include <gnuradio/blocks/vector_sink_c.h>
+#include <gnuradio/blocks/vector_sink.h>
 #include <gnuradio/gr_complex.h>
 
 #include <algorithm>
