@@ -73,6 +73,8 @@ void test_deferred_owner_aware_ptt()
     } request;
 
     quint64 disconnected_owner = 0U;
+    double changed_mic_gain = -1.0;
+    double changed_rf_power = -1.0;
 
     QObject::connect(
         &remote,
@@ -89,11 +91,39 @@ void test_deferred_owner_aware_ptt()
         [&](quint64 owner_id) {
             disconnected_owner = owner_id;
         });
+    QObject::connect(
+        &remote,
+        &RemoteControl::txMicGainChanged,
+        [&](double value) {
+            changed_mic_gain = value;
+        });
+    QObject::connect(
+        &remote,
+        &RemoteControl::txRfPowerChanged,
+        [&](double value) {
+            changed_rf_power = value;
+        });
 
     QTcpSocket first;
     QTcpSocket second;
     connect_client(first, port);
     connect_client(second, port);
+
+    // Hamlib RFPOWER and MICGAIN are normalized [0,1] controls. They are
+    // writable only while the TX runtime is idle.
+    remote.setTxLevels(0.5, 0.25);
+    TEST_CHECK(send_and_read(first, "l RFPOWER\n") == QByteArray("0.250\n"));
+    TEST_CHECK(send_and_read(first, "l MICGAIN\n") == QByteArray("0.500\n"));
+    TEST_CHECK(send_and_read(first, "L RFPOWER 0.700\n") ==
+               QByteArray("RPRT 0\n"));
+    TEST_CHECK(changed_rf_power == 0.7);
+    TEST_CHECK(send_and_read(first, "L MICGAIN 0.600\n") ==
+               QByteArray("RPRT 0\n"));
+    TEST_CHECK(changed_mic_gain == 0.6);
+    TEST_CHECK(send_and_read(first, "L RFPOWER 1.100\n") ==
+               QByteArray("RPRT 1\n"));
+    TEST_CHECK(send_and_read(first, "L MICGAIN -0.1\n") ==
+               QByteArray("RPRT 1\n"));
 
     // A key request is deferred until the hardware transition reports back.
     TEST_CHECK(first.write("T 1\n") == 4);
@@ -116,6 +146,12 @@ void test_deferred_owner_aware_ptt()
     TEST_CHECK(spin_until([&]() { return first.bytesAvailable() > 0; }));
     TEST_CHECK(first.readAll() == QByteArray("RPRT 0\n"));
     TEST_CHECK(send_and_read(first, "t\n") == QByteArray("1\n"));
+    TEST_CHECK(send_and_read(first, "L RFPOWER 0.400\n") ==
+               QByteArray("RPRT 1\n"));
+    TEST_CHECK(send_and_read(first, "L MICGAIN 0.400\n") ==
+               QByteArray("RPRT 1\n"));
+    TEST_CHECK(send_and_read(first, "l RFPOWER\n") == QByteArray("0.700\n"));
+    TEST_CHECK(send_and_read(first, "l MICGAIN\n") == QByteArray("0.600\n"));
 
     // A different client cannot release another client's TX epoch.
     request = request_state();
