@@ -181,6 +181,53 @@ void test_end_marker(double output_rate)
               << "\n";
 }
 
+
+void test_epoch_isolation(double output_rate)
+{
+    constexpr std::size_t payload_samples = 8192;
+    const auto first_audio =
+        tx_dsp_reference::sine(AUDIO_RATE, 700.0, 0.5, payload_samples);
+    const auto second_audio =
+        tx_dsp_reference::sine(AUDIO_RATE, 1800.0, 0.5, payload_samples);
+
+    // Each call constructs a fresh top block and fresh TX baseband chain.
+    // The second epoch must therefore be sample-identical to an independent
+    // control run of the same payload, regardless of the first epoch.
+    const auto first =
+        run_drained_baseband(output_rate, tx_modulation::usb, first_audio);
+    const auto second =
+        run_drained_baseband(output_rate, tx_modulation::usb, second_audio);
+    const auto control =
+        run_drained_baseband(output_rate, tx_modulation::usb, second_audio);
+
+    TEST_CHECK(!first.samples.empty());
+    TEST_CHECK(second.samples.size() == control.samples.size());
+    TEST_CHECK(second.samples == control.samples);
+
+    const std::size_t payload_output = static_cast<std::size_t>(
+        std::floor(static_cast<double>(payload_samples) *
+                   output_rate / AUDIO_RATE));
+    const std::size_t begin = payload_output / 4U;
+    const std::size_t end = payload_output * 3U / 4U;
+    TEST_CHECK(second.samples.size() > end);
+
+    const std::vector<gr_complex> usable(
+        second.samples.begin() + begin,
+        second.samples.begin() + end);
+    const double wanted =
+        tx_dsp_reference::tone_power(usable, output_rate, 1800.0);
+    const double stale =
+        tx_dsp_reference::tone_power(usable, output_rate, 700.0);
+    const double stale_suppression =
+        tx_dsp_reference::suppression_db(wanted, stale);
+    TEST_CHECK(stale_suppression >= 40.0);
+
+    std::cout << "epoch_isolation_rate_hz=" << output_rate
+              << " samples=" << second.samples.size()
+              << " stale_700hz_suppression_db=" << stale_suppression
+              << "\n";
+}
+
 } // namespace
 
 int main()
@@ -192,6 +239,7 @@ int main()
     {
         test_rate(rate);
         test_end_marker(rate);
+        test_epoch_isolation(rate);
     }
 
     std::cout << "tx baseband drain/rate tests: PASS\n";
