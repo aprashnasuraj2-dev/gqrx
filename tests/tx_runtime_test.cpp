@@ -38,16 +38,20 @@ public:
     receiver::input_source_state state;
     bool running = true;
     bool owned = true;
+    bool fail_snapshot = false;
     bool fail_stop = false;
     bool fail_release = false;
+    bool throw_snapshot = false;
     bool throw_stop = false;
     bool throw_release = false;
+    unsigned int snapshot_calls = 0U;
     unsigned int stop_calls = 0U;
     unsigned int release_calls = 0U;
     unsigned int restore_calls = 0U;
     unsigned int start_calls = 0U;
     tx_transition_ops::acquire_result restore_result =
         tx_transition_ops::acquire_result::acquired;
+    std::function<void()> on_snapshot;
 
     fake_rx()
     {
@@ -65,6 +69,16 @@ public:
     bool snapshot(receiver::input_source_state &out,
                   std::string &error) override
     {
+        ++snapshot_calls;
+        if (on_snapshot)
+            on_snapshot();
+        if (throw_snapshot)
+            throw std::runtime_error("fake RX snapshot exception");
+        if (fail_snapshot)
+        {
+            error = "fake RX snapshot failed";
+            return false;
+        }
         if (!owned)
         {
             error = "fake RX not owned";
@@ -296,10 +310,19 @@ void test_audio_preroll_attaches_before_sdr_handoff()
     tx_sink_session sink(factory);
     fake_audio_feed audio;
 
-    bool attached_before_rx_mutation = false;
+    bool attached_before_snapshot = false;
+    bool snapshot_saw_preroll = false;
     bool sink_opened_after_preroll = false;
     audio.on_attach = [&]() {
-        attached_before_rx_mutation =
+        attached_before_snapshot =
+            rx.snapshot_calls == 0U &&
+            rx.stop_calls == 0U &&
+            rx.release_calls == 0U &&
+            factory.open_calls == 0U;
+    };
+    rx.on_snapshot = [&]() {
+        snapshot_saw_preroll =
+            audio.attached &&
             rx.stop_calls == 0U &&
             rx.release_calls == 0U &&
             factory.open_calls == 0U;
@@ -315,7 +338,8 @@ void test_audio_preroll_attaches_before_sdr_handoff()
     configure(runtime);
 
     TEST_CHECK(runtime.key(5U));
-    TEST_CHECK(attached_before_rx_mutation);
+    TEST_CHECK(attached_before_snapshot);
+    TEST_CHECK(snapshot_saw_preroll);
     TEST_CHECK(sink_opened_after_preroll);
     TEST_CHECK(audio.attach_calls == 1U);
     TEST_CHECK(audio.attached);
@@ -346,6 +370,36 @@ void test_audio_attach_failure_is_preflight_only()
     TEST_CHECK(rx.owned);
     TEST_CHECK(rx.running);
     TEST_CHECK(runtime.last_error().find("preflight") != std::string::npos);
+}
+
+void test_preroll_detaches_on_snapshot_failure()
+{
+    for (bool throw_snapshot : {false, true})
+    {
+        fake_rx rx;
+        rx.fail_snapshot = !throw_snapshot;
+        rx.throw_snapshot = throw_snapshot;
+        fake_sink_factory factory;
+        tx_sink_session sink(factory);
+        fake_audio_feed audio;
+
+        tx_runtime runtime(rx, sink, audio);
+        configure(runtime);
+
+        TEST_CHECK(!runtime.key(61U + (throw_snapshot ? 1U : 0U)));
+        TEST_CHECK(runtime.state() == tx_transition::state::rx);
+        TEST_CHECK(runtime.owner() == tx_transition::no_owner);
+        TEST_CHECK(rx.snapshot_calls == 1U);
+        TEST_CHECK(audio.attach_calls == 1U);
+        TEST_CHECK(audio.detach_calls >= 1U);
+        TEST_CHECK(!audio.attached);
+        TEST_CHECK(factory.open_calls == 0U);
+        TEST_CHECK(rx.stop_calls == 0U);
+        TEST_CHECK(rx.release_calls == 0U);
+        TEST_CHECK(rx.owned);
+        TEST_CHECK(rx.running);
+        TEST_CHECK(runtime.last_error().find("preflight") != std::string::npos);
+    }
 }
 
 void test_preroll_detaches_on_pre_acquisition_rx_failure()
@@ -510,7 +564,9 @@ void test_unsupported_descriptor_is_preflight_only()
     TEST_CHECK(rx.owned);
     TEST_CHECK(rx.running);
     TEST_CHECK(!sink.owns_device());
-    TEST_CHECK(audio.attach_calls == 0U);
+    TEST_CHECK(audio.attach_calls == 1U);
+    TEST_CHECK(audio.detach_calls >= 1U);
+    TEST_CHECK(!audio.attached);
 }
 
 void test_sink_not_opened_recovers_rx()
@@ -613,6 +669,7 @@ int main()
 {
     test_audio_preroll_attaches_before_sdr_handoff();
     test_audio_attach_failure_is_preflight_only();
+    test_preroll_detaches_on_snapshot_failure();
     test_preroll_detaches_on_pre_acquisition_rx_failure();
     test_preroll_detaches_on_pre_acquisition_rx_exception();
     test_successful_key_unkey();

@@ -127,29 +127,16 @@ bool tx_runtime::prepare_tx(std::string &error)
     }
 
     clear_epoch();
+    d_rx_state = receiver::input_source_state();
     d_have_snapshot = false;
 
     if (!d_settings.validate(error))
         return false;
 
-    receiver::input_source_state snapshot;
-    if (!d_rx.snapshot(snapshot, error))
-        return false;
-
-    // Same-device capability is qualified before RX stops. This makes an
-    // unsupported/ambiguous descriptor a side-effect-free key rejection.
-    std::string normalized;
-    tx_device_identity::backend backend =
-        tx_device_identity::backend::unsupported;
-    if (!tx_device_descriptor::normalize_for_tx(
-            snapshot.descriptor, normalized, backend, error))
-        return false;
-
-    // Capture is already running by the time key() enters this preflight.
-    // Attach it to a fresh bounded epoch before RX ownership starts changing,
-    // so speech spoken during RX stop/release and TX sink open/configuration
-    // is retained as software pre-roll instead of being discarded. This does
-    // not mutate or open SDR hardware.
+    // Capture is already running before key() enters this preflight. Attach a
+    // fresh bounded in-memory epoch before the live RX readbacks so microphone
+    // samples spoken while snapshotting device state are retained too. This
+    // still performs no SDR stop/release/open/configuration side effect.
     try
     {
         tx_audio_epoch_state_sptr epoch = make_tx_audio_epoch_state(
@@ -166,29 +153,54 @@ bool tx_runtime::prepare_tx(std::string &error)
         }
 
         d_epoch = epoch;
-        d_rx_state = snapshot;
-        d_have_snapshot = true;
-        return true;
     }
     catch (const std::exception &exception)
     {
         d_audio.detach();
         d_epoch.reset();
-        d_rx_state = receiver::input_source_state();
-        d_have_snapshot = false;
         error = std::string("TX microphone pre-roll setup threw: ") +
                 exception.what();
+        return false;
     }
     catch (...)
     {
         d_audio.detach();
         d_epoch.reset();
-        d_rx_state = receiver::input_source_state();
-        d_have_snapshot = false;
         error = "TX microphone pre-roll setup threw a non-standard exception";
+        return false;
     }
 
-    return false;
+    receiver::input_source_state snapshot;
+    try
+    {
+        if (!d_rx.snapshot(snapshot, error))
+        {
+            clear_epoch();
+            return false;
+        }
+
+        // Same-device capability is qualified before RX stops. Unsupported or
+        // ambiguous descriptors discard this request's pre-roll and leave RX
+        // ownership completely untouched.
+        std::string normalized;
+        tx_device_identity::backend backend =
+            tx_device_identity::backend::unsupported;
+        if (!tx_device_descriptor::normalize_for_tx(
+                snapshot.descriptor, normalized, backend, error))
+        {
+            clear_epoch();
+            return false;
+        }
+    }
+    catch (...)
+    {
+        clear_epoch();
+        throw;
+    }
+
+    d_rx_state = snapshot;
+    d_have_snapshot = true;
+    return true;
 }
 
 bool tx_runtime::stop_rx(std::string &error)
