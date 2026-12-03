@@ -83,8 +83,8 @@ receiver::receiver(const std::string input_device,
     }
     else
     {
-        input_devstr = input_device;
         src = osmosdr::source::make(input_device);
+        input_devstr = input_device;
     }
 
     // input decimator
@@ -190,8 +190,6 @@ void receiver::set_input_device(const std::string device)
     if (device.empty())
         return;
 
-    input_devstr = device;
-
     // tb->lock() can hang occasionally
     if (d_running)
     {
@@ -209,6 +207,10 @@ void receiver::set_input_device(const std::string device)
         tb->disconnect(src, 0, iq_swap, 0);
     }
 
+    // From this point on there is no live source matching input_devstr.
+    // Commit a new descriptor only after the corresponding source opens.
+    input_devstr.clear();
+
 #if GNURADIO_VERSION < 0x030802
     //Work around GNU Radio bug #3184
     //temporarily connect dummy source to ensure that previous device is closed
@@ -225,6 +227,7 @@ void receiver::set_input_device(const std::string device)
     try
     {
         src = osmosdr::source::make(device);
+        input_devstr = device;
     }
     catch (std::exception &x)
     {

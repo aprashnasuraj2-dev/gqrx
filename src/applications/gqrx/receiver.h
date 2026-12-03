@@ -115,6 +115,7 @@ public:
     void        start();
     void        stop();
     void        set_input_device(const std::string device);
+    const std::string &get_input_device(void) const { return input_devstr; }
     void        set_output_device(const std::string device);
 
     std::vector<std::string> get_antennas(void) const;
