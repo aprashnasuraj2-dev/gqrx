@@ -26,10 +26,11 @@ static tx_settings base_settings()
 
 static std::vector<float> audio(double hz, std::size_t count)
 {
+    const double pi = 3.141592653589793238462643383279502884;
     std::vector<float> values(count);
     for (std::size_t i = 0; i < count; ++i)
         values[i] = 0.25f * std::sin(
-            static_cast<float>(2.0 * M_PI * hz * i / 48000.0));
+            static_cast<float>(2.0 * pi * hz * i / 48000.0));
     return values;
 }
 
@@ -46,6 +47,11 @@ static std::vector<gr_complex> render(const std::vector<float> &input)
     TEST_CHECK(error.empty());
     TEST_CHECK(graph.built());
     TEST_CHECK(graph.drain_input_samples() > 0U);
+
+    // Make the software graph finite before starting it. A vector sink does
+    // not pace the scheduler like real hardware and would otherwise consume
+    // underflow silence as fast as the CPU can produce it.
+    TEST_CHECK(state->request_drain(graph.drain_input_samples()));
 
     TEST_CHECK(graph.start(error));
     TEST_CHECK(graph.running());
