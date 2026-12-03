@@ -104,6 +104,17 @@ void test_settings_round_trip_and_ptt_gate()
     dock.setCapability(true, QString());
     dock.setTxEnabled(true);
     TEST_CHECK(dock.txEnabled());
+
+    // Losing device/policy capability must also clear the session-only arm.
+    // Restoring capability alone must never make PTT available again.
+    dock.setCapability(false, QStringLiteral("synthetic capability loss"));
+    TEST_CHECK(!dock.txEnabled());
+    dock.setCapability(true, QString());
+    dock.togglePtt();
+    TEST_CHECK(ptt_events == 0);
+
+    dock.setTxEnabled(true);
+    TEST_CHECK(dock.txEnabled());
     dock.togglePtt();
     TEST_CHECK(ptt_events == 1);
     TEST_CHECK(last_keyed);

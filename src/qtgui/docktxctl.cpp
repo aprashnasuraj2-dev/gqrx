@@ -216,9 +216,18 @@ void DockTxCtl::setCapability(bool supported, const QString &reason)
 
     if (!d_supported)
     {
+        // Capability loss is a fail-closed boundary. Clear both the active
+        // indication and the session-only RF arm so capability restoration
+        // cannot silently make PTT available again without an explicit re-arm.
         d_active = false;
-        QSignalBlocker blocker(d_ptt);
-        d_ptt->setChecked(false);
+        {
+            QSignalBlocker blocker(d_ptt);
+            d_ptt->setChecked(false);
+        }
+        {
+            QSignalBlocker blocker(d_enabled);
+            d_enabled->setChecked(false);
+        }
     }
     refreshControls();
 }
