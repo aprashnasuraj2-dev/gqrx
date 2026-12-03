@@ -449,10 +449,11 @@ receiver::source_acquire_result receiver::restore_input_source(
         candidate->set_iq_balance_mode(state.iq_balance ? 2 : 0);
 
         src = candidate;
-        tb->lock();
+        // The RX graph is stopped and the source path is disconnected here.
+        // Update retained DSP blocks without introducing an unnecessary
+        // top-block lock that could itself become a failure mode.
         apply_input_rate_to_dsp(actual_rate);
         d_rf_freq = actual_frequency;
-        tb->unlock();
 
         connect_input_chain();
         input_devstr = state.descriptor;
