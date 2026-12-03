@@ -76,6 +76,20 @@ static std::vector<gr_complex> render_with_settings(
     TEST_CHECK(graph.built());
     TEST_CHECK(graph.drain_input_samples() > 0U);
 
+    // The graph-level budget must include more than the baseband's own
+    // modulation/resampler history; otherwise the voice FIR would be cut off
+    // at dekey.
+    const auto baseband_only = make_tx_baseband(
+        settings.modulation == tx_settings::mode::am ? tx_modulation::am :
+        settings.modulation == tx_settings::mode::usb ? tx_modulation::usb :
+        settings.modulation == tx_settings::mode::lsb ? tx_modulation::lsb :
+                                                        tx_modulation::nfm,
+        96000.0,
+        settings.am_depth,
+        settings.nfm_deviation_hz);
+    TEST_CHECK(graph.drain_input_samples() >
+               baseband_only->drain_input_samples());
+
     // Make the software graph finite before starting it. A vector sink does
     // not pace the scheduler like real hardware and would otherwise consume
     // underflow silence as fast as the CPU can produce it.
