@@ -86,18 +86,33 @@ void tx_worker::requestKey(quint64 owner,
     std::string error;
     tx_settings::mode decoded = tx_settings::mode::nfm;
 
-    if (!decodeMode(mode, decoded, error))
+    // Admission must be checked before microphone capture is touched. A stale
+    // or conflicting queued key request must never stop/reopen the capture
+    // service that belongs to an already active TX epoch.
+    const tx_transition::state runtime_state = d_runtime.state();
+    if (runtime_state == tx_transition::state::tx &&
+        d_runtime.owner() == owner)
+    {
+        // Preserve the transition controller's same-owner idempotence without
+        // reapplying settings or changing the active capture device.
+        emitResult(owner, true, true);
+        return;
+    }
+
+    if (owner == tx_transition::no_owner ||
+        runtime_state != tx_transition::state::rx ||
+        d_runtime.owner() != tx_transition::no_owner)
     {
         emit transitionFinished(
             owner,
             true,
             false,
-            static_cast<int>(d_runtime.state()),
-            QString::fromStdString(error));
+            static_cast<int>(runtime_state),
+            QStringLiteral("PTT requester does not have an available RX ownership state"));
         return;
     }
 
-    if (!ensureCapture(audio_device, error))
+    if (!decodeMode(mode, decoded, error))
     {
         emit transitionFinished(
             owner,
@@ -116,7 +131,21 @@ void tx_worker::requestKey(quint64 owner,
     settings.mic_gain = mic_gain;
     settings.tx_gain = tx_gain;
 
+    // Validate and commit settings while RX is still untouched. Opening the
+    // microphone is deliberately later so invalid requests cannot acquire an
+    // audio device as a side effect.
     if (!d_runtime.set_settings(settings, error))
+    {
+        emit transitionFinished(
+            owner,
+            true,
+            false,
+            static_cast<int>(d_runtime.state()),
+            QString::fromStdString(error));
+        return;
+    }
+
+    if (!ensureCapture(audio_device, error))
     {
         emit transitionFinished(
             owner,
