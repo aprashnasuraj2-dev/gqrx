@@ -85,11 +85,23 @@ void test_settings_round_trip_and_ptt_gate()
     TEST_CHECK(ptt_events == 1);
     TEST_CHECK(last_keyed);
 
+    // A dekey during an in-flight RX->TX transition must be preserved.
     dock.setBusy(true);
     dock.togglePtt();
-    TEST_CHECK(ptt_events == 1);
+    TEST_CHECK(ptt_events == 2);
+    TEST_CHECK(!last_keyed);
+
+    // Once the release is queued, another busy toggle cannot re-key.
+    dock.togglePtt();
+    TEST_CHECK(ptt_events == 2);
     dock.setBusy(false);
 
+    // During an in-flight TX->RX transition, re-key remains blocked.
+    dock.setActive(true);
+    dock.setBusy(true);
+    dock.togglePtt();
+    TEST_CHECK(ptt_events == 2);
+    dock.setBusy(false);
     dock.setActive(false);
 
     QSettings saved(dir.filePath("saved.ini"), QSettings::IniFormat);

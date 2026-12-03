@@ -124,6 +124,7 @@ MainWindow::MainWindow(const QString& cfgfile, bool edit_conf, QWidget *parent) 
     d_tx_busy = false;
     d_tx_suspended = false;
     d_tx_fault = false;
+    d_tx_gui_release_pending = false;
     d_tx_dec_timer_active = false;
     d_tx_meter_timer_active = false;
     d_tx_iq_fft_timer_active = false;
@@ -1200,14 +1201,28 @@ void MainWindow::requestTxPtt(bool keyed)
 {
     static const quint64 gui_owner = 1U;
 
-    if (!d_tx_worker || d_tx_busy || d_tx_fault)
+    if (!d_tx_worker || d_tx_fault)
     {
+        d_tx_gui_release_pending = false;
         uiDockTx->setActive(false);
+        return;
+    }
+
+    if (d_tx_busy)
+    {
+        // Preserve only a local dekey that races an in-flight local key.
+        // A remote-owned transition or any attempted re-key stays rejected.
+        if (!keyed && d_tx_suspended && d_tx_remote_owner == 0U)
+        {
+            d_tx_gui_release_pending = true;
+            uiDockTx->setStatus(tr("PTT release queued"));
+        }
         return;
     }
 
     if (keyed)
     {
+        d_tx_gui_release_pending = false;
         std::string normalized;
         std::string reason;
         tx_device_identity::backend backend =
@@ -1265,6 +1280,7 @@ void MainWindow::requestTxPtt(bool keyed)
         if (!invoked)
         {
             d_tx_busy = false;
+            d_tx_gui_release_pending = false;
             uiDockTx->setBusy(false);
             uiDockTx->setActive(false);
             resumeReceiverAfterTx();
@@ -1279,6 +1295,7 @@ void MainWindow::requestTxPtt(bool keyed)
         return;
     }
 
+    d_tx_gui_release_pending = false;
     d_tx_busy = true;
     uiDockTx->setBusy(true);
     remote->setTxState(true, true, 0U);
@@ -1496,13 +1513,27 @@ void MainWindow::onTxTransitionFinished(quint64 owner,
         else
         {
             remote->setTxState(true, false, 0U);
-            uiDockTx->setStatus(tr("Transmit active"));
+
+            if (d_tx_gui_release_pending)
+            {
+                // The user already dekeyed while RX->TX was in flight.
+                // Dispatch the release immediately now that TX ownership
+                // actually exists.
+                uiDockTx->setStatus(tr("PTT release queued"));
+                requestTxPtt(false);
+            }
+            else
+            {
+                uiDockTx->setStatus(tr("Transmit active"));
+            }
         }
         return;
     }
 
     if (state == tx_transition::state::rx)
     {
+        if (!remote_owner)
+            d_tx_gui_release_pending = false;
         d_tx_remote_request_id = 0U;
         if (remote_owner && request_id != 0U)
             remote->completePtt(request_id, ok, false, error);
@@ -1525,6 +1556,8 @@ void MainWindow::onTxTransitionFinished(quint64 owner,
         return;
     }
 
+    if (!remote_owner)
+        d_tx_gui_release_pending = false;
     d_tx_remote_request_id = 0U;
     if (remote_owner && request_id != 0U)
         remote->completePtt(request_id, false, false, error);

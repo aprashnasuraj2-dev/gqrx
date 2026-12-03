@@ -136,6 +136,7 @@ private:
     bool d_tx_busy;
     bool d_tx_suspended;
     bool d_tx_fault;
+    bool d_tx_gui_release_pending;
     bool d_tx_dec_timer_active;
     bool d_tx_meter_timer_active;
     bool d_tx_iq_fft_timer_active;

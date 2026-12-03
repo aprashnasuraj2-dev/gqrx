@@ -74,12 +74,30 @@ DockTxCtl::DockTxCtl(QWidget *parent)
             });
     connect(d_ptt, &QPushButton::toggled, this,
             [this](bool keyed) {
-                if (d_busy || !d_supported || !d_enabled->isChecked())
+                if (!d_supported || !d_enabled->isChecked())
                 {
                     QSignalBlocker blocker(d_ptt);
                     d_ptt->setChecked(d_active);
                     return;
                 }
+
+                if (d_busy)
+                {
+                    // During RX->TX only, preserve a dekey requested before
+                    // the asynchronous key transition completes. Re-keying
+                    // during TX->RX remains blocked.
+                    if (!d_active && !keyed)
+                    {
+                        emit pttRequested(false);
+                        refreshControls();
+                        return;
+                    }
+
+                    QSignalBlocker blocker(d_ptt);
+                    d_ptt->setChecked(d_active);
+                    return;
+                }
+
                 emit pttRequested(keyed);
             });
 
@@ -197,8 +215,19 @@ void DockTxCtl::setStatus(const QString &status)
 
 void DockTxCtl::togglePtt()
 {
-    if (d_busy || !d_supported || !d_enabled->isChecked())
+    if (!d_supported || !d_enabled->isChecked())
         return;
+
+    if (d_busy)
+    {
+        // A second shortcut activation during RX->TX means "release as soon
+        // as the key transition finishes". Never queue the inverse re-key
+        // while TX->RX is already in progress.
+        if (!d_active && d_ptt->isChecked())
+            d_ptt->setChecked(false);
+        return;
+    }
+
     d_ptt->setChecked(!d_ptt->isChecked());
 }
 
@@ -220,8 +249,11 @@ void DockTxCtl::refreshControls()
     d_tx_gain->setEnabled(configurable);
     d_audio_device->setEnabled(configurable);
 
+    const bool release_during_key =
+        d_busy && !d_active && d_ptt->isChecked();
     d_ptt->setEnabled(
-        d_supported && d_enabled->isChecked() && !d_busy);
+        d_supported && d_enabled->isChecked() &&
+        (!d_busy || release_during_key));
 
     if (!d_supported)
         d_status->setText(d_capability_reason);
