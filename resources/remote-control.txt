@@ -53,6 +53,20 @@ Supported commands:
     Get audio mute status
  U MUTE <status>
     Set audio mute to <status>
+ t | \\get_ptt
+    Get PTT state. Returns 1 while transmit is active and 0 while receiving.
+ T <0|1> | \\set_ptt <0|1>
+    Release or request PTT. A successful reply is sent only after the
+    corresponding RX/TX ownership transition has completed.
+ u PTT
+    Get PTT state (same as t).
+ U PTT <0|1>
+    Release or request PTT (same as T).
+    Each remote connection owns only the TX epoch that it keyed. A different
+    client cannot dekey it. Disconnecting or stopping the remote-control server
+    automatically requests RX restoration for a remotely owned TX epoch.
+    TX must first be enabled in the Transmit dock and is rejected for
+    unsupported/ambiguous devices or while an LNB/transverter LO is configured.
  q|Q
     Close connection
  AOS
@@ -85,3 +99,14 @@ Reply:
     Command successful
  RPRT 1
     Command failed
+
+
+Transmit safety notes:
+ - TX is disabled by default and must be explicitly enabled in the Transmit dock.
+ - Supported initial device identities are fail-closed: UHD with stable serial/address,
+   HackRF with stable serial, and Soapy PlutoSDR with stable URI/hostname/serial.
+ - The remote protocol does not advertise a generic TX frequency/power range in
+   \\dump_state because the usable TX range and RF power are device-dependent and
+   are not proven until the transmit sink is opened/configured.
+ - Software tests do not validate RF cleanliness, hardware T/R latency, stale
+   device buffers, or external filtering/amplification requirements.
