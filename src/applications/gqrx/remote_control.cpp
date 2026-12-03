@@ -54,6 +54,7 @@ RemoteControl::RemoteControl(QObject *parent) :
     receiver_running = false;
     hamlib_compatible = false;
     is_audio_muted = false;
+    tx_suspended = false;
 
     rc_port = DEFAULT_RC_PORT;
     rc_allowed_hosts.append(DEFAULT_RC_ALLOWED_HOSTS);
@@ -156,6 +157,11 @@ void RemoteControl::setHosts(QStringList hosts)
     rc_allowed_hosts = hosts;
 }
 
+void RemoteControl::setTxSuspended(bool suspended)
+{
+    tx_suspended = suspended;
+}
+
 
 /*! \brief Accept a new client connection.
  *
@@ -220,6 +226,16 @@ void RemoteControl::startRead()
             continue;
 
         QString cmd = cmdlist[0];
+
+        // Receiver mutations must not race the worker-owned RX/TX handoff.
+        // Dedicated asynchronous PTT commands are added separately; until
+        // then, fail closed for all remote operations while RX is suspended.
+        if (tx_suspended && cmd != "q" && cmd != "Q")
+        {
+            rc_socket->write("RPRT 1\n");
+            continue;
+        }
+
         if (cmd == "f")
             answer = cmd_get_freq();
         else if (cmd == "F")
