@@ -60,7 +60,6 @@ add_executable(gqrx_tx_baseband_test
     tx_baseband_test.cpp
     ${CMAKE_SOURCE_DIR}/src/dsp/tx_baseband.cpp
     ${CMAKE_SOURCE_DIR}/src/dsp/tx_modulator.cpp
-    ${CMAKE_SOURCE_DIR}/src/dsp/resampler_xx.cpp
 )
 target_include_directories(gqrx_tx_baseband_test PRIVATE
     ${CMAKE_SOURCE_DIR}/src

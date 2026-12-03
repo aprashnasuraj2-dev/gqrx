@@ -12,6 +12,7 @@
  */
 #include "dsp/tx_baseband.h"
 
+#include <gnuradio/filter/firdes.h>
 #include <gnuradio/io_signature.h>
 
 #include <cmath>
@@ -35,7 +36,9 @@ tx_baseband::tx_baseband(tx_modulation mode,
                       gr::io_signature::make(1, 1, sizeof(gr_complex))),
       d_output_rate(output_rate),
       d_modulator(),
-      d_resampler()
+      d_resampler(),
+      d_resampler_taps(),
+      d_resampler_history(0U)
 {
     if (!std::isfinite(output_rate) || output_rate < modulation_rate)
         throw std::invalid_argument(
@@ -52,8 +55,22 @@ tx_baseband::tx_baseband(tx_modulation mode,
         return;
     }
 
-    d_resampler =
-        make_resampler_cc(static_cast<float>(output_rate / modulation_rate));
+    const float ratio =
+        static_cast<float>(output_rate / modulation_rate);
+    const float cutoff = 0.4f;
+    const float transition = 0.2f;
+
+    d_resampler_taps = gr::filter::firdes::low_pass(
+        static_cast<double>(pfb_filter_size),
+        static_cast<double>(pfb_filter_size),
+        static_cast<double>(cutoff),
+        static_cast<double>(transition));
+
+    d_resampler = gr::filter::pfb_arb_resampler_ccf::make(
+        ratio, d_resampler_taps, pfb_filter_size);
+    d_resampler_history =
+        static_cast<std::size_t>(d_resampler->taps_per_filter());
+
     connect(d_modulator, 0, d_resampler, 0);
     connect(d_resampler, 0, self(), 0);
 }
@@ -68,4 +85,16 @@ double tx_baseband::output_rate() const
 double tx_baseband::resampling_ratio() const
 {
     return d_output_rate / modulation_rate;
+}
+
+std::size_t tx_baseband::drain_input_samples() const
+{
+    std::size_t drain = d_modulator->flush_input_samples();
+    if (d_resampler)
+    {
+        if (d_resampler_history > 0U)
+            drain += d_resampler_history - 1U;
+        drain += scheduler_input_margin;
+    }
+    return drain;
 }

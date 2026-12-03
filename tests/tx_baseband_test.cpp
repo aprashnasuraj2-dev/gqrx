@@ -17,29 +17,32 @@ namespace
 {
 constexpr double AUDIO_RATE = tx_baseband::modulation_rate;
 
-std::vector<gr_complex> run_baseband(double output_rate,
-                                     tx_modulation mode,
-                                     const std::vector<float> &audio)
+struct baseband_run
+{
+    std::vector<gr_complex> samples;
+    std::size_t drain_samples;
+};
+
+baseband_run run_drained_baseband(double output_rate,
+                                  tx_modulation mode,
+                                  std::vector<float> audio)
 {
     auto top = gr::make_top_block("tx_baseband_test");
-    auto source = gr::blocks::vector_source_f::make(audio, false);
     auto baseband = make_tx_baseband(mode, output_rate);
+    const std::size_t drain = baseband->drain_input_samples();
+    audio.insert(audio.end(), drain, 0.0f);
+
+    auto source = gr::blocks::vector_source_f::make(audio, false);
     auto sink = gr::blocks::vector_sink_c::make();
 
     top->connect(source, 0, baseband, 0);
     top->connect(baseband, 0, sink, 0);
     top->run();
-    return sink->data();
-}
 
-std::vector<gr_complex> trim_transient(const std::vector<gr_complex> &samples)
-{
-    TEST_CHECK(samples.size() >= 4096);
-    const std::size_t discard =
-        std::min<std::size_t>(8192, samples.size() / 4);
-    TEST_CHECK(samples.size() > 2 * discard);
-    return std::vector<gr_complex>(
-        samples.begin() + discard, samples.end() - discard);
+    baseband_run result;
+    result.samples = sink->data();
+    result.drain_samples = drain;
+    return result;
 }
 
 void test_invalid_rates()
@@ -66,22 +69,33 @@ void test_invalid_rates()
 
 void test_rate(double output_rate)
 {
-    constexpr std::size_t input_count = 9600;
+    constexpr std::size_t payload_samples = 9600;
     const auto audio =
-        tx_dsp_reference::sine(AUDIO_RATE, 1000.0, 0.5, input_count);
-    const auto output =
-        run_baseband(output_rate, tx_modulation::usb, audio);
+        tx_dsp_reference::sine(AUDIO_RATE, 1000.0, 0.5, payload_samples);
+    const auto result =
+        run_drained_baseband(output_rate, tx_modulation::usb, audio);
+    const auto &output = result.samples;
 
     const double ratio = output_rate / AUDIO_RATE;
-    const double expected = static_cast<double>(input_count) * ratio;
-    const double count_error =
-        std::abs(static_cast<double>(output.size()) - expected);
+    const std::size_t nominal_payload_output =
+        static_cast<std::size_t>(
+            std::floor(static_cast<double>(payload_samples) * ratio));
+    const double nominal_total_output =
+        static_cast<double>(payload_samples + result.drain_samples) * ratio;
 
-    // Bound scheduler/filter tail without requiring an implementation-
-    // specific exact count. This tolerance is fixed before qualification.
-    TEST_CHECK(count_error <= std::max(4096.0, expected * 0.02));
+    // The derived drain must be long enough that the scheduler cannot finish
+    // before one full payload-duration of output has been produced.
+    TEST_CHECK(output.size() >= nominal_payload_output);
+    TEST_CHECK(static_cast<double>(output.size()) <=
+               nominal_total_output + 64.0);
 
-    const auto usable = trim_transient(output);
+    const std::size_t analysis_begin = nominal_payload_output / 4U;
+    const std::size_t analysis_end = nominal_payload_output * 3U / 4U;
+    TEST_CHECK(output.size() > analysis_end);
+    const std::vector<gr_complex> usable(
+        output.begin() + analysis_begin,
+        output.begin() + analysis_end);
+
     const double wanted =
         tx_dsp_reference::tone_power(usable, output_rate, 1000.0);
     const double unwanted =
@@ -96,12 +110,23 @@ void test_rate(double output_rate)
     TEST_CHECK(sideband >= 40.0);
     TEST_CHECK(carrier_suppression >= 40.0);
 
+    const std::size_t tail_probe =
+        std::min<std::size_t>(256U, output.size());
+    double tail_peak = 0.0;
+    for (std::size_t i = output.size() - tail_probe;
+         i < output.size(); ++i)
+        tail_peak = std::max(
+            tail_peak, static_cast<double>(std::abs(output[i])));
+    TEST_CHECK(tail_peak <= 0.001);
+
     std::cout << "rate_hz=" << output_rate
+              << " drain_input_samples=" << result.drain_samples
               << " output_samples=" << output.size()
-              << " expected_samples=" << expected
-              << " count_error=" << count_error
+              << " nominal_payload_output=" << nominal_payload_output
+              << " nominal_total_output=" << nominal_total_output
               << " sideband_suppression_db=" << sideband
               << " carrier_suppression_db=" << carrier_suppression
+              << " tail_peak=" << tail_peak
               << "\n";
 }
 
@@ -113,6 +138,6 @@ int main()
     for (double rate : {48000.0, 96000.0, 480000.0, 1920000.0, 2400000.0})
         test_rate(rate);
 
-    std::cout << "tx baseband rate conversion tests: PASS\n";
+    std::cout << "tx baseband drain/rate tests: PASS\n";
     return 0;
 }

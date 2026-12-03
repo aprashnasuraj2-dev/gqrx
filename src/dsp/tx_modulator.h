@@ -61,6 +61,7 @@ public:
              gr_vector_void_star& output_items) override;
 
     std::size_t ssb_group_delay() const;
+    std::size_t flush_input_samples() const;
 
 private:
     static constexpr std::size_t SSB_TAPS = 257;

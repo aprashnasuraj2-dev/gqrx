@@ -13,10 +13,13 @@
 #ifndef TX_BASEBAND_H
 #define TX_BASEBAND_H
 
-#include "dsp/resampler_xx.h"
 #include "dsp/tx_modulator.h"
 
+#include <gnuradio/filter/pfb_arb_resampler_ccf.h>
 #include <gnuradio/hier_block2.h>
+
+#include <cstddef>
+#include <vector>
 
 class tx_baseband;
 
@@ -45,6 +48,7 @@ public:
 
     double output_rate() const;
     double resampling_ratio() const;
+    std::size_t drain_input_samples() const;
 
 protected:
     tx_baseband(tx_modulation mode,
@@ -53,9 +57,14 @@ protected:
                 double nfm_deviation);
 
 private:
+    static constexpr unsigned int pfb_filter_size = 32U;
+    static constexpr std::size_t scheduler_input_margin = 32U;
+
     double d_output_rate;
     tx_modulator_sptr d_modulator;
-    resampler_cc_sptr d_resampler;
+    gr::filter::pfb_arb_resampler_ccf::sptr d_resampler;
+    std::vector<float> d_resampler_taps;
+    std::size_t d_resampler_history;
 };
 
 #endif // TX_BASEBAND_H

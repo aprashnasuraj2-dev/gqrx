@@ -69,6 +69,13 @@ std::size_t tx_modulator::ssb_group_delay() const
     return (SSB_TAPS - 1U) / 2U;
 }
 
+std::size_t tx_modulator::flush_input_samples() const
+{
+    if (d_mode == tx_modulation::usb || d_mode == tx_modulation::lsb)
+        return SSB_TAPS - 1U;
+    return 0U;
+}
+
 float tx_modulator::sanitize_audio(float sample)
 {
     if (!std::isfinite(sample))
