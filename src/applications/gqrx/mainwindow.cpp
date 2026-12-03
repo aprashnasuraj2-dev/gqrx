@@ -1310,6 +1310,7 @@ void MainWindow::requestTxPtt(bool keyed)
         d_tx_busy = false;
         uiDockTx->setBusy(false);
         d_tx_fault = true;
+        remote->setTxFault(true);
         uiDockTx->setCapability(
             false, tr("Failed to queue RX restoration; restart Gqrx"));
     }
@@ -1422,6 +1423,7 @@ void MainWindow::requestRemoteTxPtt(bool keyed,
         d_tx_busy = false;
         d_tx_remote_request_id = 0U;
         d_tx_fault = true;
+        uiDockTx->setBusy(false);
         remote->completePtt(
             request_id, false, true, tr("Failed to queue RX restoration"));
         remote->setTxFault(true);
@@ -1461,6 +1463,7 @@ void MainWindow::onRemotePttOwnerDisconnected(quint64 owner_id)
     {
         d_tx_busy = false;
         d_tx_fault = true;
+        uiDockTx->setBusy(false);
         remote->setTxFault(true);
         uiDockTx->setCapability(
             false, tr("Remote PTT owner disconnected; RX restoration could not be queued"));
@@ -1515,7 +1518,11 @@ void MainWindow::onTxTransitionFinished(quint64 owner,
                 {
                     d_tx_busy = false;
                     d_tx_fault = true;
+                    uiDockTx->setBusy(false);
                     remote->setTxFault(true);
+                    uiDockTx->setCapability(
+                        false,
+                        tr("Remote PTT owner disconnected; RX restoration could not be queued"));
                 }
             }
             else
