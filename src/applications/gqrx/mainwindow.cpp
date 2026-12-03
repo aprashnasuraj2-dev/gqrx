@@ -43,6 +43,7 @@
 #include <QTextBrowser>
 #include <QTextCursor>
 #include <QTextStream>
+#include <QThread>
 #include <QtGlobal>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -58,6 +59,7 @@
 /* DSP */
 #include "receiver.h"
 #include "remote_control_settings.h"
+#include "tx_device_descriptor.h"
 
 #include "qtgui/bookmarkstaglist.h"
 #include "qtgui/bandplan.h"
@@ -117,6 +119,17 @@ MainWindow::MainWindow(const QString& cfgfile, bool edit_conf, QWidget *parent) 
     // remote controller
     remote = new RemoteControl();
 
+    d_tx_thread = nullptr;
+    d_tx_worker = nullptr;
+    d_tx_busy = false;
+    d_tx_suspended = false;
+    d_tx_fault = false;
+    d_tx_dec_timer_active = false;
+    d_tx_meter_timer_active = false;
+    d_tx_iq_fft_timer_active = false;
+    d_tx_audio_fft_timer_active = false;
+    d_tx_rds_timer_active = false;
+
     /* meter timer */
     meter_timer = new QTimer(this);
     connect(meter_timer, SIGNAL(timeout()), this, SLOT(meterTimeout()));
@@ -150,6 +163,7 @@ MainWindow::MainWindow(const QString& cfgfile, bool edit_conf, QWidget *parent) 
     uiDockAudio = new DockAudio();
     uiDockInputCtl = new DockInputCtl();
     uiDockFft = new DockFft();
+    uiDockTx = new DockTxCtl();
     BandPlan::Get().setConfigDir(m_cfg_dir);
     Bookmarks::Get().setConfigDir(m_cfg_dir);
     BandPlan::Get().load();
@@ -161,6 +175,7 @@ MainWindow::MainWindow(const QString& cfgfile, bool edit_conf, QWidget *parent) 
     uiDockFft->toggleViewAction()->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_F));
     uiDockAudio->toggleViewAction()->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_A));
     uiDockBookmarks->toggleViewAction()->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_B));
+    uiDockTx->toggleViewAction()->setShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_T));
     ui->mainToolBar->toggleViewAction()->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_T));
 
     /* frequency setting shortcut */
@@ -177,6 +192,13 @@ MainWindow::MainWindow(const QString& cfgfile, bool edit_conf, QWidget *parent) 
     auto *clear_waterfall_shortcut = new QShortcut(Qt::Key_Delete, this);
     QObject::connect(clear_waterfall_shortcut, SIGNAL(activated()), ui->plotter, SLOT(clearWaterfall()));
 
+    // Momentary hardware keying is handled asynchronously; Ctrl+Space toggles
+    // the same PTT control as the dock button.
+    auto *ptt_shortcut =
+        new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Space), this);
+    QObject::connect(ptt_shortcut, &QShortcut::activated,
+                     uiDockTx, &DockTxCtl::togglePtt);
+
     setCorner(Qt::TopLeftCorner, Qt::LeftDockWidgetArea);
     setCorner(Qt::TopRightCorner, Qt::RightDockWidgetArea);
     setCorner(Qt::BottomLeftCorner, Qt::BottomDockWidgetArea);
@@ -190,8 +212,10 @@ MainWindow::MainWindow(const QString& cfgfile, bool edit_conf, QWidget *parent) 
     addDockWidget(Qt::RightDockWidgetArea, uiDockInputCtl);
     addDockWidget(Qt::RightDockWidgetArea, uiDockRxOpt);
     addDockWidget(Qt::RightDockWidgetArea, uiDockFft);
+    addDockWidget(Qt::RightDockWidgetArea, uiDockTx);
     tabifyDockWidget(uiDockInputCtl, uiDockRxOpt);
     tabifyDockWidget(uiDockRxOpt, uiDockFft);
+    tabifyDockWidget(uiDockFft, uiDockTx);
     uiDockRxOpt->raise();
 
     addDockWidget(Qt::RightDockWidgetArea, uiDockAudio);
@@ -204,6 +228,7 @@ MainWindow::MainWindow(const QString& cfgfile, bool edit_conf, QWidget *parent) 
     /* hide docks that we don't want to show initially */
     uiDockBookmarks->hide();
     uiDockRDS->hide();
+    uiDockTx->hide();
 
     /* Add dock widget actions to View menu. By doing it this way all signal/slot
        connections will be established automagially.
@@ -214,10 +239,24 @@ MainWindow::MainWindow(const QString& cfgfile, bool edit_conf, QWidget *parent) 
     ui->menu_View->addAction(uiDockAudio->toggleViewAction());
     ui->menu_View->addAction(uiDockFft->toggleViewAction());
     ui->menu_View->addAction(uiDockBookmarks->toggleViewAction());
+    ui->menu_View->addAction(uiDockTx->toggleViewAction());
     ui->menu_View->addSeparator();
     ui->menu_View->addAction(ui->mainToolBar->toggleViewAction());
     ui->menu_View->addSeparator();
     ui->menu_View->addAction(ui->actionFullScreen);
+
+    /* TX worker owns blocking RX/TX transitions. */
+    d_tx_thread = new QThread(this);
+    d_tx_worker = new tx_worker(rx);
+    d_tx_worker->moveToThread(d_tx_thread);
+    connect(d_tx_thread, &QThread::finished,
+            d_tx_worker, &QObject::deleteLater);
+    connect(d_tx_worker, &tx_worker::transitionFinished,
+            this, &MainWindow::onTxTransitionFinished,
+            Qt::QueuedConnection);
+    connect(uiDockTx, &DockTxCtl::pttRequested,
+            this, &MainWindow::requestTxPtt);
+    d_tx_thread->start();
 
     /* connect signals and slots */
     connect(ui->freqCtrl, SIGNAL(newFrequency(qint64)), this, SLOT(setNewFrequency(qint64)));
