@@ -38,7 +38,31 @@ static void test_device_identity()
     TEST_CHECK(tx_device_identity::classify({{"file", "capture.cfile"}}, reason) == backend::unsupported);
     TEST_CHECK(tx_device_identity::classify(
         {{"uhd", ""}, {"serial", "A"}, {"hackrf", "abcdef"}}, reason) == backend::unsupported);
+
+    // Mixed source backends must fail closed even when only one marker is
+    // TX-capable. gr-osmosdr otherwise accepts the recognizable backend and
+    // can construct a transmitter unrelated to the active RX device.
+    TEST_CHECK(tx_device_identity::classify(
+        {{"rtl", "0"}, {"hackrf", "abcdef"}}, reason) == backend::unsupported);
+    TEST_CHECK(reason == "device string contains multiple RX backend keys");
+
+    TEST_CHECK(tx_device_identity::classify(
+        {{"file", "capture.cfile"}, {"uhd", ""}, {"serial", "ABC123"}},
+        reason) == backend::unsupported);
+    TEST_CHECK(reason == "device string contains multiple RX backend keys");
+
+    TEST_CHECK(tx_device_identity::classify(
+        {{"airspy", "0"}, {"soapy", "0"}, {"driver", "plutosdr"},
+         {"uri", "usb:1.2.3"}}, reason) == backend::unsupported);
+    TEST_CHECK(reason == "device string contains multiple RX backend keys");
+
+    TEST_CHECK(tx_device_identity::classify(
+        {{"netsdr", "192.0.2.20"}, {"uhd", ""}, {"serial", "ABC123"}},
+        reason) == backend::unsupported);
+    TEST_CHECK(reason == "device string contains multiple RX backend keys");
+
     TEST_CHECK(tx_device_identity::classify({}, reason) == backend::unsupported);
+    TEST_CHECK(reason == "device has no explicit RX backend");
 
     std::map<std::string, std::string> normalized;
     TEST_CHECK(tx_device_identity::normalize(
