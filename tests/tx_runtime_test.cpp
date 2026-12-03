@@ -21,6 +21,8 @@ public:
     unsigned int release_calls = 0U;
     unsigned int restore_calls = 0U;
     unsigned int start_calls = 0U;
+    tx_transition_ops::acquire_result restore_result =
+        tx_transition_ops::acquire_result::acquired;
 
     fake_rx()
     {
@@ -76,9 +78,17 @@ public:
         std::string &error) override
     {
         ++restore_calls;
-        owned = true;
-        error.clear();
-        return tx_transition_ops::acquire_result::acquired;
+        if (restore_result == tx_transition_ops::acquire_result::acquired)
+        {
+            owned = true;
+            error.clear();
+        }
+        else
+        {
+            owned = false;
+            error = "fake RX restore unavailable";
+        }
+        return restore_result;
     }
 
     bool start(std::string &error) override
@@ -142,13 +152,25 @@ private:
 class fake_sink_factory : public tx_sink_factory
 {
 public:
+    open_result result = open_result::opened;
+
     open_result open(const std::string &,
                      std::unique_ptr<tx_sink_device> &device,
                      std::string &error) override
     {
-        device.reset(new fake_sink_device());
-        error.clear();
-        return open_result::opened;
+        if (result == open_result::opened)
+        {
+            device.reset(new fake_sink_device());
+            error.clear();
+        }
+        else
+        {
+            device.reset();
+            error = result == open_result::not_opened
+                ? "fake sink did not open"
+                : "fake sink ownership uncertain";
+        }
+        return result;
     }
 };
 
@@ -274,6 +296,69 @@ void test_unsupported_descriptor_is_preflight_only()
     TEST_CHECK(!sink.owns_device());
 }
 
+void test_sink_not_opened_recovers_rx()
+{
+    fake_rx rx;
+    fake_sink_factory factory;
+    factory.result = tx_sink_factory::open_result::not_opened;
+    tx_sink_session sink(factory);
+    fake_audio_feed audio;
+    tx_runtime runtime(rx, sink, audio);
+    configure(runtime);
+
+    TEST_CHECK(!runtime.key(15U));
+    TEST_CHECK(runtime.state() == tx_transition::state::rx);
+    TEST_CHECK(runtime.owner() == tx_transition::no_owner);
+    TEST_CHECK(rx.restore_calls == 1U);
+    TEST_CHECK(rx.start_calls == 1U);
+    TEST_CHECK(rx.owned);
+    TEST_CHECK(rx.running);
+    TEST_CHECK(!sink.owns_device());
+}
+
+void test_sink_uncertain_faults_closed()
+{
+    fake_rx rx;
+    fake_sink_factory factory;
+    factory.result = tx_sink_factory::open_result::uncertain;
+    tx_sink_session sink(factory);
+    fake_audio_feed audio;
+    tx_runtime runtime(rx, sink, audio);
+    configure(runtime);
+
+    TEST_CHECK(!runtime.key(17U));
+    TEST_CHECK(runtime.state() == tx_transition::state::fault);
+    TEST_CHECK(runtime.owner() == 17U);
+    TEST_CHECK(!rx.owned);
+    TEST_CHECK(!rx.running);
+    TEST_CHECK(rx.restore_calls == 0U);
+    TEST_CHECK(!sink.owns_device());
+    TEST_CHECK(runtime.last_error().find("uncertain") != std::string::npos);
+}
+
+void test_rx_restore_unavailable_faults_closed()
+{
+    fake_rx rx;
+    fake_sink_factory factory;
+    tx_sink_session sink(factory);
+    fake_audio_feed audio;
+    tx_runtime runtime(rx, sink, audio);
+    configure(runtime);
+
+    TEST_CHECK(runtime.key(19U));
+    rx.restore_result = tx_transition_ops::acquire_result::not_acquired;
+
+    TEST_CHECK(!runtime.unkey(19U));
+    TEST_CHECK(runtime.state() == tx_transition::state::fault);
+    TEST_CHECK(runtime.owner() == 19U);
+    TEST_CHECK(!rx.owned);
+    TEST_CHECK(!rx.running);
+    TEST_CHECK(!sink.owns_device());
+    TEST_CHECK(rx.restore_calls == 1U);
+    TEST_CHECK(runtime.last_error().find("acquire RX failed") !=
+               std::string::npos);
+}
+
 void test_settings_locked_during_tx()
 {
     fake_rx rx;
@@ -308,6 +393,9 @@ int main()
     test_successful_key_unkey();
     test_prefill_timeout_recovers_rx();
     test_unsupported_descriptor_is_preflight_only();
+    test_sink_not_opened_recovers_rx();
+    test_sink_uncertain_faults_closed();
+    test_rx_restore_unavailable_faults_closed();
     test_settings_locked_during_tx();
     return 0;
 }
