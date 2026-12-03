@@ -82,6 +82,7 @@ public:
         return rc_allowed_hosts;
     }
     void setReceiverStatus(bool enabled);
+    void setTxSuspended(bool suspended);
     void setGainStages(gain_list_t &gain_list);
 
 public slots:
@@ -155,6 +156,7 @@ private:
     bool        hamlib_compatible;
     gain_list_t gains;             /*!< Possible and current gain settings */
     bool        is_audio_muted;
+    bool        tx_suspended;
 
     void        setNewRemoteFreq(qint64 freq);
     int         modeStrToInt(QString mode_str);
