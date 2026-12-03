@@ -182,6 +182,18 @@ void test_parameter_validation()
         threw = true;
     }
     TEST_CHECK(!threw);
+
+    threw = false;
+    try
+    {
+        (void)make_tx_modulator(
+            static_cast<tx_modulation>(99), SAMPLE_RATE, 0.5, 5000.0);
+    }
+    catch (const std::invalid_argument &)
+    {
+        threw = true;
+    }
+    TEST_CHECK(threw);
 }
 
 void test_am()

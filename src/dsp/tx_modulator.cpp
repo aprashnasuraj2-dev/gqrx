@@ -75,6 +75,9 @@ tx_modulator::tx_modulator(tx_modulation mode,
     case tx_modulation::usb:
     case tx_modulation::lsb:
         break;
+
+    default:
+        throw std::invalid_argument("unsupported TX modulation mode");
     }
 
     initialize_hilbert();
