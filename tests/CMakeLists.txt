@@ -171,3 +171,30 @@ else()
 endif()
 
 add_test(NAME gqrx_tx_audio_capture_test COMMAND gqrx_tx_audio_capture_test)
+
+
+add_executable(gqrx_remote_ptt_test
+    remote_ptt_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/applications/gqrx/remote_control.cpp
+    ${CMAKE_SOURCE_DIR}/src/applications/gqrx/remote_control.h
+)
+target_include_directories(gqrx_remote_ptt_test PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+)
+if(Qt6_FOUND)
+    target_link_libraries(gqrx_remote_ptt_test PRIVATE
+        Qt6::Core
+        Qt6::Network
+        Qt6::Widgets
+    )
+    set_property(TARGET gqrx_remote_ptt_test PROPERTY CXX_STANDARD 17)
+else()
+    target_link_libraries(gqrx_remote_ptt_test PRIVATE
+        Qt5::Core
+        Qt5::Network
+        Qt5::Widgets
+    )
+    set_property(TARGET gqrx_remote_ptt_test PROPERTY CXX_STANDARD 14)
+endif()
+
+add_test(NAME gqrx_remote_ptt_test COMMAND gqrx_remote_ptt_test)
