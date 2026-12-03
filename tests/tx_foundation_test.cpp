@@ -34,6 +34,27 @@ static void test_queue()
     assert(q.dropped() == 3);
 }
 
+static void test_queue_timed_wait()
+{
+    bounded_sample_queue<int> q(8);
+    std::atomic<bool> running(true);
+    int value = 0;
+
+    const auto start = std::chrono::steady_clock::now();
+    assert(q.wait_pop_for(&value, 1, running, std::chrono::milliseconds(5)) == 0);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+    assert(elapsed >= std::chrono::milliseconds(1));
+    assert(elapsed < std::chrono::seconds(1));
+
+    const int expected = 42;
+    q.push(&expected, 1);
+    assert(q.wait_pop_for(&value, 1, running, std::chrono::seconds(1)) == 1);
+    assert(value == expected);
+
+    running.store(false);
+    assert(q.wait_pop_for(&value, 1, running, std::chrono::seconds(1)) == 0);
+}
+
 static void test_queue_wakeup_and_concurrency()
 {
     bounded_sample_queue<std::uint64_t> q(1024);
@@ -183,6 +204,7 @@ static void test_transitions()
 int main()
 {
     test_queue();
+    test_queue_timed_wait();
     test_queue_wakeup_and_concurrency();
     test_transitions();
     std::cout << "tx foundation tests: PASS\n";

@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -153,6 +154,25 @@ public:
 
         std::unique_lock<std::mutex> lock(d_mutex);
         d_condition.wait(lock, [&]() { return d_size != 0 || !running.load(); });
+        if (d_size == 0)
+            return 0;
+        return pop_locked(items, max_count);
+    }
+
+    template <class Rep, class Period>
+    std::size_t wait_pop_for(T *items,
+                             std::size_t max_count,
+                             const std::atomic<bool> &running,
+                             const std::chrono::duration<Rep, Period> &timeout)
+    {
+        if (!items && max_count != 0)
+            throw std::invalid_argument("bounded_sample_queue null output");
+        if (max_count == 0)
+            return 0;
+
+        std::unique_lock<std::mutex> lock(d_mutex);
+        d_condition.wait_for(lock, timeout,
+                             [&]() { return d_size != 0 || !running.load(); });
         if (d_size == 0)
             return 0;
         return pop_locked(items, max_count);
