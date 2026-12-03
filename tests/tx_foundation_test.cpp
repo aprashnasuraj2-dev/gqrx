@@ -1,4 +1,4 @@
-#include "applications/gqrx/tx_transition.h"
+#include "applications/gqrx/tx_transition.h"\n#include "applications/gqrx/tx_device_identity.h"
 #include "dsp/bounded_sample_queue.h"
 
 #include <algorithm>

@@ -1,0 +1,118 @@
+/* -*- c++ -*- */
+/*
+ * Gqrx SDR: Software defined radio receiver powered by GNU Radio and Qt
+ *           https://gqrx.dk/
+ *
+ * This file is part of Gqrx.
+ *
+ * Gqrx is free software: you can redistribute it and/or modify it under the
+ * terms of the GNU General Public License as published by the Free Software
+ * Foundation, either version 3 of the License, or (at your option) any later
+ * version.
+ */
+#ifndef TX_DEVICE_IDENTITY_H
+#define TX_DEVICE_IDENTITY_H
+
+#include <algorithm>
+#include <cctype>
+#include <map>
+#include <string>
+
+/** Fail-closed classification of RX device arguments for TX reuse. */
+class tx_device_identity
+{
+public:
+    enum class backend {
+        unsupported,
+        uhd,
+        hackrf,
+        soapy_pluto
+    };
+
+    static backend classify(const std::map<std::string, std::string> &args,
+                            std::string &reason)
+    {
+        static const char *const sink_keys[] = {
+            "uhd", "hackrf", "bladerf", "soapy", "redpitaya",
+            "freesrp", "xtrx", "file"
+        };
+
+        unsigned int sink_key_count = 0;
+        for (const char *key : sink_keys)
+        {
+            if (args.count(key) != 0)
+                ++sink_key_count;
+        }
+
+        if (sink_key_count != 1)
+        {
+            reason = sink_key_count == 0
+                ? "device has no explicit TX backend"
+                : "device string contains multiple TX backend keys";
+            return backend::unsupported;
+        }
+
+        if (args.count("uhd") != 0)
+        {
+            if (has_value(args, "serial") || has_value(args, "addr"))
+            {
+                reason.clear();
+                return backend::uhd;
+            }
+            reason = "UHD device has no stable serial or address selector";
+            return backend::unsupported;
+        }
+
+        if (args.count("hackrf") != 0)
+        {
+            const auto it = args.find("hackrf");
+            if (it != args.end() && it->second.size() >= 6)
+            {
+                reason.clear();
+                return backend::hackrf;
+            }
+            reason = "HackRF selector is missing a stable serial suffix";
+            return backend::unsupported;
+        }
+
+        if (args.count("soapy") != 0)
+        {
+            std::string driver = value(args, "driver");
+            std::transform(driver.begin(), driver.end(), driver.begin(),
+                           [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+            if (driver != "plutosdr")
+            {
+                reason = "Soapy device is not a supported PlutoSDR backend";
+                return backend::unsupported;
+            }
+
+            if (has_value(args, "uri") || has_value(args, "hostname") ||
+                has_value(args, "serial") || has_value(args, "hw_serial"))
+            {
+                reason.clear();
+                return backend::soapy_pluto;
+            }
+            reason = "PlutoSDR has no stable URI, hostname or serial selector";
+            return backend::unsupported;
+        }
+
+        reason = "device backend is not enabled for transmit";
+        return backend::unsupported;
+    }
+
+private:
+    static std::string value(const std::map<std::string, std::string> &args,
+                             const std::string &key)
+    {
+        const auto it = args.find(key);
+        return it == args.end() ? std::string() : it->second;
+    }
+
+    static bool has_value(const std::map<std::string, std::string> &args,
+                          const std::string &key)
+    {
+        return !value(args, key).empty();
+    }
+};
+
+#endif // TX_DEVICE_IDENTITY_H
