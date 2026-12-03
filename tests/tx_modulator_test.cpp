@@ -43,6 +43,50 @@ std::vector<gr_complex> settled(const std::vector<gr_complex> &samples)
     return std::vector<gr_complex>(samples.begin() + discard, samples.end());
 }
 
+
+double occupied_bandwidth_99(const std::vector<gr_complex> &samples,
+                             double sample_rate)
+{
+    const std::size_t count = 4800;
+    TEST_CHECK(samples.size() >= count);
+
+    std::vector<double> power(count, 0.0);
+    double total = 0.0;
+    for (std::size_t k = 0; k < count; ++k)
+    {
+        std::complex<double> accumulator(0.0, 0.0);
+        for (std::size_t n = 0; n < count; ++n)
+        {
+            const double phase =
+                -2.0 * tx_dsp_reference::pi *
+                static_cast<double>(k * n) / static_cast<double>(count);
+            accumulator += static_cast<std::complex<double>>(samples[n]) *
+                           std::complex<double>(std::cos(phase),
+                                                std::sin(phase));
+        }
+        power[k] = std::norm(accumulator);
+        total += power[k];
+    }
+    TEST_CHECK(total > 0.0);
+
+    const double bin_width = sample_rate / static_cast<double>(count);
+    double accumulated = power[0];
+    if (accumulated / total >= 0.99)
+        return 0.0;
+
+    for (std::size_t radius = 1; radius <= count / 2; ++radius)
+    {
+        accumulated += power[radius];
+        if (radius != count / 2)
+            accumulated += power[count - radius];
+
+        if (accumulated / total >= 0.99)
+            return 2.0 * static_cast<double>(radius) * bin_width;
+    }
+
+    return sample_rate;
+}
+
 void test_parameter_validation()
 {
     bool threw = false;
@@ -88,8 +132,34 @@ void test_am()
 
     const double depth = tx_dsp_reference::am_modulation_depth(output);
     const double peak = tx_dsp_reference::peak_magnitude(output);
+    const double upper =
+        tx_dsp_reference::tone_power(output, SAMPLE_RATE, 1000.0);
+    const double lower =
+        tx_dsp_reference::tone_power(output, SAMPLE_RATE, -1000.0);
+    const double sideband_imbalance_db =
+        std::abs(10.0 * std::log10(upper / lower));
+    const double second_harmonic =
+        tx_dsp_reference::tone_power(output, SAMPLE_RATE, 2000.0) +
+        tx_dsp_reference::tone_power(output, SAMPLE_RATE, -2000.0);
+    const double third_harmonic =
+        tx_dsp_reference::tone_power(output, SAMPLE_RATE, 3000.0) +
+        tx_dsp_reference::tone_power(output, SAMPLE_RATE, -3000.0);
+    const double primary_sidebands = upper + lower;
+    const double harmonic_distortion_db =
+        10.0 * std::log10(
+            std::max(second_harmonic + third_harmonic,
+                     std::numeric_limits<double>::min()) /
+            primary_sidebands);
+
     TEST_CHECK(std::abs(depth - 0.5) <= 0.01);
     TEST_CHECK(peak <= 1.001);
+    TEST_CHECK(sideband_imbalance_db <= 0.2);
+    TEST_CHECK(std::isfinite(harmonic_distortion_db));
+
+    std::cout << "AM depth=" << depth
+              << " peak=" << peak
+              << " sideband_imbalance_db=" << sideband_imbalance_db
+              << " harmonic_2_3_dbc=" << harmonic_distortion_db << "\n";
 
     const std::vector<float> hostile = {
         2.0f, -2.0f,
@@ -114,9 +184,16 @@ void test_nfm()
         tx_dsp_reference::instantaneous_frequency(output, SAMPLE_RATE);
     const double peak_deviation = tx_dsp_reference::peak_absolute(frequency);
 
+    const double occupied_bandwidth =
+        occupied_bandwidth_99(output, SAMPLE_RATE);
+
     TEST_CHECK(std::abs(peak_deviation - 2500.0) <= 25.0);
+    TEST_CHECK(occupied_bandwidth <= 20000.0);
     for (const auto &sample : output)
         TEST_CHECK(std::abs(std::abs(sample) - 1.0f) <= 0.001f);
+
+    std::cout << "NFM peak_deviation_hz=" << peak_deviation
+              << " occupied_bandwidth_99_hz=" << occupied_bandwidth << "\n";
 }
 
 void test_ssb_mode(tx_modulation mode, bool upper)
@@ -136,8 +213,18 @@ void test_ssb_mode(tx_modulation mode, bool upper)
         const double carrier =
             tx_dsp_reference::tone_power(output, SAMPLE_RATE, 0.0);
 
-        TEST_CHECK(tx_dsp_reference::suppression_db(wanted, unwanted) >= 40.0);
-        TEST_CHECK(tx_dsp_reference::suppression_db(wanted, carrier) >= 40.0);
+        const double sideband_suppression =
+            tx_dsp_reference::suppression_db(wanted, unwanted);
+        const double carrier_suppression =
+            tx_dsp_reference::suppression_db(wanted, carrier);
+
+        TEST_CHECK(sideband_suppression >= 40.0);
+        TEST_CHECK(carrier_suppression >= 40.0);
+
+        std::cout << (upper ? "USB" : "LSB")
+                  << " tone_hz=" << tone
+                  << " sideband_suppression_db=" << sideband_suppression
+                  << " carrier_suppression_db=" << carrier_suppression << "\n";
     }
 }
 
