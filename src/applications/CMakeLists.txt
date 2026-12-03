@@ -15,6 +15,7 @@ add_source_files(SRCS_LIST
 	gqrx/tx_graph_session.h
 	gqrx/tx_runtime.cpp
 	gqrx/tx_runtime.h
+	gqrx/tx_receiver_session.cpp
 	gqrx/remote_control_settings.cpp
 	gqrx/remote_control_settings.h
 	gqrx/remote_control.cpp
