@@ -380,7 +380,16 @@ void RemoteControl::startRead()
             answer = QString("1\n");
         else if (cmd == "q" || cmd == "Q")
         {
-            // FIXME: for now we assume 'close' command
+            // Closing a rigctl session is also a PTT-owner disconnect.
+            const auto owner_it = rc_ptt_owners.find(rc_socket);
+            if (owner_it != rc_ptt_owners.end())
+            {
+                const quint64 owner = owner_it->second;
+                rc_ptt_owners.erase(owner_it);
+                if (owner != 0U)
+                    emit pttOwnerDisconnected(owner);
+            }
+
             rc_sockets.erase(rc_socket);
             rc_socket->close();
             rc_socket->deleteLater();

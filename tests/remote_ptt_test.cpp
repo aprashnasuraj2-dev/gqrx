@@ -162,7 +162,42 @@ void test_deferred_owner_aware_ptt()
         return second.state() == QAbstractSocket::UnconnectedState;
     });
 
+    // The rigctl q command must synchronously publish PTT-owner loss.
+    remote.setTxState(false, false, 0U);
+    disconnected_owner = 0U;
+    QTcpSocket third;
+    connect_client(third, port);
+    request = request_state();
+    TEST_CHECK(third.write("T 1\n") == 4);
+    TEST_CHECK(third.flush());
+    TEST_CHECK(spin_until([&]() { return request.seen; }));
+    const quint64 third_owner = request.owner_id;
+    remote.completePtt(request.request_id, true, true, QString());
+    TEST_CHECK(spin_until([&]() { return third.bytesAvailable() > 0; }));
+    TEST_CHECK(third.readAll() == QByteArray("RPRT 0\n"));
+    TEST_CHECK(third.write("q\n") == 2);
+    TEST_CHECK(third.flush());
+    TEST_CHECK(spin_until([&]() {
+        return disconnected_owner == third_owner;
+    }));
+
+    // Server shutdown must provide the same explicit owner-loss signal.
+    remote.setTxState(false, false, 0U);
+    disconnected_owner = 0U;
+    QTcpSocket fourth;
+    connect_client(fourth, port);
+    request = request_state();
+    TEST_CHECK(fourth.write("T 1\n") == 4);
+    TEST_CHECK(fourth.flush());
+    TEST_CHECK(spin_until([&]() { return request.seen; }));
+    const quint64 fourth_owner = request.owner_id;
+    remote.completePtt(request.request_id, true, true, QString());
+    TEST_CHECK(spin_until([&]() { return fourth.bytesAvailable() > 0; }));
+    TEST_CHECK(fourth.readAll() == QByteArray("RPRT 0\n"));
     remote.stop_server();
+    TEST_CHECK(spin_until([&]() {
+        return disconnected_owner == fourth_owner;
+    }));
 }
 
 } // namespace
