@@ -1010,7 +1010,8 @@ static void test_sink_session_configuration_failures()
         TEST_CHECK(session.acquire(
             "hackrf=abcdef", valid_tx_settings(), error) ==
             tx_sink_session::acquire_result::uncertain);
-        TEST_CHECK(error.find("frequency unsupported") != std::string::npos);
+        TEST_CHECK(error.find("outside its advertised range") !=
+                   std::string::npos);
         TEST_CHECK(!session.owns_device());
         TEST_CHECK(state.frequency_range_calls == 2U);
         TEST_CHECK(state.frequency_calls == 1U);
