@@ -55,6 +55,4 @@ add_source_files(SRCS_LIST
 	tx_modulator.h
 	tx_baseband.cpp
 	tx_baseband.h
-	tx_audio_gate.cpp
-	tx_audio_gate.h
 )
