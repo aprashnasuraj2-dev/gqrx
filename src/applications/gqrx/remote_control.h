@@ -88,6 +88,7 @@ public:
     void setTxAvailable(bool available);
     void setTxState(bool active, bool busy, quint64 remote_owner = 0U);
     void setTxFault(bool fault);
+    void setTxLevels(double mic_gain, double rf_power);
     void completePtt(quint64 request_id,
                      bool ok,
                      bool active,
@@ -133,6 +134,8 @@ signals:
     void newAudioMuted(bool muted);
     void pttRequested(bool keyed, quint64 request_id, quint64 owner_id);
     void pttOwnerDisconnected(quint64 owner_id);
+    void txMicGainChanged(double value);
+    void txRfPowerChanged(double value);
 
 private slots:
     void acceptConnection();
@@ -172,6 +175,8 @@ private:
     bool        tx_active;
     bool        tx_transition_busy;
     bool        tx_fault;
+    double      tx_mic_gain;
+    double      tx_rf_power;
     quint64     tx_remote_owner;
     quint64     next_ptt_request_id;
     quint64     next_ptt_owner_id;
