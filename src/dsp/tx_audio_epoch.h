@@ -63,6 +63,12 @@ public:
     bool request_drain(std::size_t tail_samples);
 
     /**
+     * Wait until the configured prefill threshold has actually been captured.
+     * Returns false on timeout or if release begins before prefill.
+     */
+    bool wait_for_prefill(std::chrono::milliseconds timeout);
+
+    /**
      * Produce up to count TX audio samples.
      *
      * While accepting, output is continuous: queued microphone samples are

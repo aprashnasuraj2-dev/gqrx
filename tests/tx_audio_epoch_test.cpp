@@ -77,6 +77,29 @@ void test_prefill_and_underflow()
     TEST_CHECK(after.underflow_silence_samples == 3U);
 }
 
+void test_prefill_wait_contract()
+{
+    auto state = make_tx_audio_epoch_state(8U, 3U);
+    TEST_CHECK(!state->wait_for_prefill(std::chrono::milliseconds(0)));
+
+    const float two[] = {1.0f, 2.0f};
+    TEST_CHECK(state->push(two, 2U) == 2U);
+    TEST_CHECK(!state->wait_for_prefill(std::chrono::milliseconds(0)));
+
+    const float one[] = {3.0f};
+    TEST_CHECK(state->push(one, 1U) == 1U);
+    TEST_CHECK(state->wait_for_prefill(std::chrono::milliseconds(0)));
+    TEST_CHECK(state->snapshot().prefill_reached);
+
+    auto released_early = make_tx_audio_epoch_state(8U, 3U);
+    TEST_CHECK(released_early->push(two, 2U) == 2U);
+    TEST_CHECK(released_early->request_drain(1U));
+    TEST_CHECK(!released_early->wait_for_prefill(std::chrono::milliseconds(0)));
+
+    auto immediate = make_tx_audio_epoch_state(8U, 0U);
+    TEST_CHECK(immediate->wait_for_prefill(std::chrono::milliseconds(0)));
+}
+
 void test_bounded_latency_drops_oldest()
 {
     auto state = make_tx_audio_epoch_state(4U, 0U);
@@ -197,6 +220,7 @@ int main()
 {
     test_validation();
     test_prefill_and_underflow();
+    test_prefill_wait_contract();
     test_bounded_latency_drops_oldest();
     test_release_preserves_captured_payload_then_exact_tail();
     test_fresh_epoch_has_no_stale_samples();

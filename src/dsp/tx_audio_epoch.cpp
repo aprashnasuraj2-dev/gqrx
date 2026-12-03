@@ -94,6 +94,11 @@ std::size_t tx_audio_epoch_state::push(const float *samples,
         return 0U;
 
     push_locked(samples, count);
+    if (!d_prefill_reached && d_size >= d_prefill)
+    {
+        d_prefill_reached = true;
+        d_cv.notify_all();
+    }
     return count;
 }
 
@@ -103,6 +108,16 @@ float tx_audio_epoch_state::pop_one_locked()
     d_head = (d_head + 1U) % d_capacity;
     --d_size;
     return sample;
+}
+
+bool tx_audio_epoch_state::wait_for_prefill(
+    std::chrono::milliseconds timeout)
+{
+    std::unique_lock<std::mutex> lock(d_mutex);
+    d_cv.wait_for(lock, timeout, [this]() {
+        return d_prefill_reached || d_phase != phase::accepting;
+    });
+    return d_prefill_reached;
 }
 
 bool tx_audio_epoch_state::request_drain(std::size_t tail_samples)
@@ -120,11 +135,10 @@ bool tx_audio_epoch_state::request_drain(std::size_t tail_samples)
     else if (d_tail_remaining != 0U)
         d_phase = phase::draining_tail;
     else
-    {
         d_phase = phase::drained;
-        d_cv.notify_all();
-    }
 
+    // Wake both prefill waiters (release-before-ready) and drain waiters.
+    d_cv.notify_all();
     return true;
 }
 
