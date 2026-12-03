@@ -256,7 +256,7 @@ bool tx_audio_capture::running() const
 bool tx_audio_capture::attach(const tx_audio_epoch_state_sptr &epoch,
                               std::string &error)
 {
-    if (!d_running)
+    if (!running())
     {
         error = "TX microphone capture is not running";
         return false;

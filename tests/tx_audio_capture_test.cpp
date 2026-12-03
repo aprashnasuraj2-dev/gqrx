@@ -170,6 +170,11 @@ void test_failed_start_retains_graph_until_cleanup_retry()
     TEST_CHECK(capture.wait_calls == 1);
     TEST_CHECK(!capture.running());
 
+    // Cleanup-pending is not a usable capture state even though the last
+    // healthy epoch had previously set d_running.
+    TEST_CHECK(!capture.attach(epoch, error));
+    TEST_CHECK(error.find("not running") != std::string::npos);
+
     TEST_CHECK(capture.start("null", error));
     TEST_CHECK(capture.start_calls == 3);
     TEST_CHECK(capture.stop_calls == 4);
