@@ -264,6 +264,18 @@ MainWindow::MainWindow(const QString& cfgfile, bool edit_conf, QWidget *parent) 
             this, &MainWindow::requestTxPtt);
     connect(uiDockTx, &DockTxCtl::enabledChanged,
             this, [this](bool) { updateTxCapability(); });
+    connect(uiDockTx, &DockTxCtl::micGainChanged,
+            this, [this](double) {
+                remote->setTxLevels(uiDockTx->micGain(), uiDockTx->txGain());
+            });
+    connect(uiDockTx, &DockTxCtl::txGainChanged,
+            this, [this](double) {
+                remote->setTxLevels(uiDockTx->micGain(), uiDockTx->txGain());
+            });
+    connect(remote, &RemoteControl::txMicGainChanged,
+            uiDockTx, &DockTxCtl::setMicGain);
+    connect(remote, &RemoteControl::txRfPowerChanged,
+            uiDockTx, &DockTxCtl::setTxGain);
     connect(remote, &RemoteControl::pttRequested,
             this, &MainWindow::requestRemoteTxPtt);
     connect(remote, &RemoteControl::pttOwnerDisconnected,
@@ -1104,6 +1116,7 @@ void MainWindow::updateTxCapability()
         supported,
         supported ? tr("Supported TX device")
                   : QString::fromStdString(reason));
+    remote->setTxLevels(uiDockTx->micGain(), uiDockTx->txGain());
     remote->setTxAvailable(supported && uiDockTx->txEnabled());
     remote->setTxFault(d_tx_fault);
 }
