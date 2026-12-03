@@ -7,6 +7,8 @@
  */
 #include "applications/gqrx/tx_worker.h"
 
+#include <QDebug>
+
 #include <string>
 
 tx_worker::tx_worker(receiver *rx, QObject *parent)
@@ -127,12 +129,16 @@ void tx_worker::requestKey(quint64 owner,
 
     const bool ok = d_runtime.key(owner);
     emitResult(owner, true, ok);
+    if (d_runtime.state() != tx_transition::state::tx)
+        stopCaptureAfterTransition();
 }
 
 void tx_worker::requestUnkey(quint64 owner)
 {
     const bool ok = d_runtime.unkey(owner);
     emitResult(owner, false, ok);
+    if (d_runtime.state() != tx_transition::state::tx)
+        stopCaptureAfterTransition();
 }
 
 void tx_worker::requestShutdown()
@@ -167,6 +173,16 @@ void tx_worker::requestShutdown()
     }
 
     emit shutdownFinished(ok, QString::fromStdString(error));
+}
+
+void tx_worker::stopCaptureAfterTransition()
+{
+    // RF ownership has already returned to RX (or entered a fail-closed
+    // non-TX state) before this backend teardown begins.
+    std::string error;
+    if (!d_capture.stop(error) && !error.empty())
+        qWarning() << "TX microphone capture cleanup:" << error.c_str();
+    d_audio_device.clear();
 }
 
 void tx_worker::emitResult(quint64 owner, bool keyed, bool ok)
