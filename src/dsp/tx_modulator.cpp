@@ -72,7 +72,7 @@ std::size_t tx_modulator::ssb_group_delay() const
 std::size_t tx_modulator::flush_input_samples() const
 {
     if (d_mode == tx_modulation::usb || d_mode == tx_modulation::lsb)
-        return SSB_TAPS - 1U;
+        return SSB_TAPS;
     return 0U;
 }
 
