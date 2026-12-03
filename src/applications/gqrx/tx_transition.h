@@ -39,6 +39,13 @@ public:
 
     virtual ~tx_transition_ops() {}
 
+    /**
+     * Side-effect-free TX preflight. Implementations may validate settings,
+     * device identity and capture the current RX state, but must not stop the
+     * RX graph or change hardware ownership. A failure therefore leaves the
+     * controller safely in RX rather than entering FAULT.
+     */
+    virtual bool prepare_tx(std::string &error) = 0;
     virtual bool stop_rx(std::string &error) = 0;
     virtual bool release_rx(std::string &error) = 0;
     virtual acquire_result acquire_tx(std::string &error) = 0;
@@ -92,10 +99,13 @@ public:
         if (d_state != state::rx || d_owner != no_owner)
             return reject("PTT requested while transmitter is owned or unavailable");
 
-        d_owner = owner;
-        d_state = state::switching_to_tx;
         d_error.clear();
         std::string error;
+        if (!call_bool(&tx_transition_ops::prepare_tx, "prepare TX", error))
+            return reject("PTT preflight failed without changing ownership: " + error);
+
+        d_owner = owner;
+        d_state = state::switching_to_tx;
 
         if (!call_bool(&tx_transition_ops::stop_rx, "stop RX", error))
             return enter_fault("stop RX failed; RX state is uncertain: " + error);

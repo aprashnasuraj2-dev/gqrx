@@ -147,6 +147,7 @@ struct fake_ops : tx_transition_ops
 {
     enum class op {
         none,
+        prepare_tx,
         stop_rx,
         release_rx,
         acquire_tx,
@@ -190,6 +191,11 @@ struct fake_ops : tx_transition_ops
             return false;
         }
         return true;
+    }
+
+    bool prepare_tx(std::string &error) override
+    {
+        return allow(op::prepare_tx, error);
     }
 
     bool stop_rx(std::string &error) override
@@ -373,6 +379,37 @@ static void test_success_and_arbitration()
     TEST_CHECK(transition.unkey(101));
     TEST_CHECK(transition.owner() == tx_transition::no_owner);
     TEST_CHECK(transition.unkey(101));
+}
+
+static void test_preflight_failures()
+{
+    {
+        fake_ops operations;
+        operations.fail_first = fake_ops::op::prepare_tx;
+        tx_transition transition(operations);
+        TEST_CHECK(!transition.key(1));
+        TEST_CHECK(transition.current_state() == tx_transition::state::rx);
+        TEST_CHECK(transition.owner() == tx_transition::no_owner);
+        TEST_CHECK(operations.rx_owned && operations.rx_running);
+        TEST_CHECK(!operations.tx_owned && !operations.tx_running);
+        TEST_CHECK(operations.count(fake_ops::op::stop_rx) == 0U);
+        TEST_CHECK(transition.last_error().find("preflight") != std::string::npos);
+        invariant(operations);
+    }
+
+    {
+        fake_ops operations;
+        operations.throw_first = fake_ops::op::prepare_tx;
+        tx_transition transition(operations);
+        TEST_CHECK(!transition.key(1));
+        TEST_CHECK(transition.current_state() == tx_transition::state::rx);
+        TEST_CHECK(transition.owner() == tx_transition::no_owner);
+        TEST_CHECK(operations.rx_owned && operations.rx_running);
+        TEST_CHECK(!operations.tx_owned && !operations.tx_running);
+        TEST_CHECK(operations.count(fake_ops::op::stop_rx) == 0U);
+        TEST_CHECK(transition.last_error().find("threw") != std::string::npos);
+        invariant(operations);
+    }
 }
 
 static void test_boolean_failures()
@@ -928,6 +965,7 @@ int main()
     test_device_identity();
     test_device_descriptor();
     test_success_and_arbitration();
+    test_preflight_failures();
     test_boolean_failures();
     test_uncertain_acquisition();
     test_operation_exceptions();
