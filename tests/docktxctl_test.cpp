@@ -1,4 +1,5 @@
 #include "qtgui/docktxctl.h"
+#include "qtgui/dockrxopt.h"
 #include "test_check.h"
 
 #include <QApplication>
@@ -13,6 +14,24 @@ namespace
 bool close_to(double a, double b)
 {
     return std::abs(a - b) < 0.011;
+}
+
+void test_remote_rx_mode_mapping()
+{
+    TEST_CHECK(DockTxCtl::txModeForRxDemod(DockRxOpt::MODE_AM) == 0);
+    TEST_CHECK(DockTxCtl::txModeForRxDemod(DockRxOpt::MODE_AM_SYNC) == 0);
+    TEST_CHECK(DockTxCtl::txModeForRxDemod(DockRxOpt::MODE_USB) == 1);
+    TEST_CHECK(DockTxCtl::txModeForRxDemod(DockRxOpt::MODE_LSB) == 2);
+    TEST_CHECK(DockTxCtl::txModeForRxDemod(DockRxOpt::MODE_NFM) == 3);
+
+    TEST_CHECK(DockTxCtl::txModeForRxDemod(DockRxOpt::MODE_OFF) == -1);
+    TEST_CHECK(DockTxCtl::txModeForRxDemod(DockRxOpt::MODE_RAW) == -1);
+    TEST_CHECK(DockTxCtl::txModeForRxDemod(DockRxOpt::MODE_CWL) == -1);
+    TEST_CHECK(DockTxCtl::txModeForRxDemod(DockRxOpt::MODE_CWU) == -1);
+    TEST_CHECK(DockTxCtl::txModeForRxDemod(DockRxOpt::MODE_WFM_MONO) == -1);
+    TEST_CHECK(DockTxCtl::txModeForRxDemod(DockRxOpt::MODE_WFM_STEREO) == -1);
+    TEST_CHECK(DockTxCtl::txModeForRxDemod(
+        DockRxOpt::MODE_WFM_STEREO_OIRT) == -1);
 }
 
 void test_default_disabled_and_capability_gate()
@@ -121,6 +140,7 @@ void test_settings_round_trip_and_ptt_gate()
 int main(int argc, char **argv)
 {
     QApplication app(argc, argv);
+    test_remote_rx_mode_mapping();
     test_default_disabled_and_capability_gate();
     test_settings_round_trip_and_ptt_gate();
     return 0;

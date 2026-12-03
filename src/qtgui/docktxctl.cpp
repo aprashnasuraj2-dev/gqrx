@@ -4,6 +4,7 @@
  *           https://gqrx.dk/
  */
 #include "qtgui/docktxctl.h"
+#include "qtgui/dockrxopt.h"
 
 #include <QCheckBox>
 #include <QComboBox>
@@ -160,6 +161,24 @@ bool DockTxCtl::txEnabled() const
 int DockTxCtl::mode() const
 {
     return d_mode->currentIndex();
+}
+
+int DockTxCtl::txModeForRxDemod(int rx_mode)
+{
+    switch (rx_mode)
+    {
+    case DockRxOpt::MODE_AM:
+    case DockRxOpt::MODE_AM_SYNC:
+        return 0; // AM
+    case DockRxOpt::MODE_USB:
+        return 1; // USB
+    case DockRxOpt::MODE_LSB:
+        return 2; // LSB
+    case DockRxOpt::MODE_NFM:
+        return 3; // NFM
+    default:
+        return -1;
+    }
 }
 
 double DockTxCtl::micGain() const

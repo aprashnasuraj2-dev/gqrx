@@ -1350,6 +1350,21 @@ void MainWindow::requestRemoteTxPtt(bool keyed,
             return;
         }
 
+        // Rigctl has one active mode, so remote PTT must use the current
+        // rigctl/RX mode rather than an unrelated local TX-dock selection.
+        // Fail closed for receive modes without a corresponding TX modulator.
+        const int remote_tx_mode =
+            DockTxCtl::txModeForRxDemod(uiDockRxOpt->currentDemod());
+        if (remote_tx_mode < 0)
+        {
+            remote->completePtt(
+                request_id,
+                false,
+                false,
+                tr("Current receive mode is not supported for TX"));
+            return;
+        }
+
         const double tx_frequency =
             static_cast<double>(d_hw_freq) + rx->get_filter_offset();
         const double sample_rate = rx->get_input_rate();
@@ -1366,7 +1381,7 @@ void MainWindow::requestRemoteTxPtt(bool keyed,
                 "requestKey",
                 Qt::QueuedConnection,
                 Q_ARG(quint64, owner_id),
-                Q_ARG(int, uiDockTx->mode()),
+                Q_ARG(int, remote_tx_mode),
                 Q_ARG(double, tx_frequency),
                 Q_ARG(double, sample_rate),
                 Q_ARG(double, uiDockTx->micGain()),

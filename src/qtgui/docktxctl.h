@@ -29,6 +29,7 @@ public:
 
     bool txEnabled() const;
     int mode() const;
+    static int txModeForRxDemod(int rx_mode);
     double micGain() const;
     double txGain() const;
     QString audioDevice() const;
