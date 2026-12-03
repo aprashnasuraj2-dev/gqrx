@@ -129,6 +129,9 @@ MainWindow::MainWindow(const QString& cfgfile, bool edit_conf, QWidget *parent) 
     d_tx_iq_fft_timer_active = false;
     d_tx_audio_fft_timer_active = false;
     d_tx_rds_timer_active = false;
+    d_tx_remote_request_id = 0U;
+    d_tx_remote_owner = 0U;
+    d_tx_disconnected_owner = 0U;
 
     /* meter timer */
     meter_timer = new QTimer(this);
@@ -256,6 +259,12 @@ MainWindow::MainWindow(const QString& cfgfile, bool edit_conf, QWidget *parent) 
             Qt::QueuedConnection);
     connect(uiDockTx, &DockTxCtl::pttRequested,
             this, &MainWindow::requestTxPtt);
+    connect(uiDockTx, &DockTxCtl::enabledChanged,
+            this, [this](bool) { updateTxCapability(); });
+    connect(remote, &RemoteControl::pttRequested,
+            this, &MainWindow::requestRemoteTxPtt);
+    connect(remote, &RemoteControl::pttOwnerDisconnected,
+            this, &MainWindow::onRemotePttOwnerDisconnected);
     d_tx_thread->start();
 
     /* connect signals and slots */
@@ -1079,6 +1088,8 @@ void MainWindow::updateTxCapability()
         supported,
         supported ? tr("Supported TX device")
                   : QString::fromStdString(reason));
+    remote->setTxAvailable(supported && uiDockTx->txEnabled());
+    remote->setTxFault(d_tx_fault);
 }
 
 void MainWindow::suspendReceiverForTx()
@@ -1186,6 +1197,7 @@ void MainWindow::requestTxPtt(bool keyed)
         suspendReceiverForTx();
         d_tx_busy = true;
         uiDockTx->setBusy(true);
+        remote->setTxState(false, true, 0U);
 
         const bool invoked = QMetaObject::invokeMethod(
             d_tx_worker,
@@ -1218,6 +1230,7 @@ void MainWindow::requestTxPtt(bool keyed)
 
     d_tx_busy = true;
     uiDockTx->setBusy(true);
+    remote->setTxState(true, true, 0U);
     const bool invoked = QMetaObject::invokeMethod(
         d_tx_worker,
         "requestUnkey",
@@ -1234,6 +1247,141 @@ void MainWindow::requestTxPtt(bool keyed)
     }
 }
 
+void MainWindow::requestRemoteTxPtt(bool keyed,
+                                        quint64 request_id,
+                                        quint64 owner_id)
+{
+    if (!d_tx_worker || d_tx_busy || d_tx_fault ||
+        request_id == 0U || owner_id == 0U)
+    {
+        remote->completePtt(
+            request_id, false, d_tx_suspended, tr("TX runtime unavailable"));
+        return;
+    }
+
+    if (keyed)
+    {
+        std::string normalized;
+        std::string reason;
+        tx_device_identity::backend backend =
+            tx_device_identity::backend::unsupported;
+
+        if (!uiDockTx->txEnabled() ||
+            !tx_device_descriptor::normalize_for_tx(
+                rx->get_input_device(), normalized, backend, reason) ||
+            d_lnb_lo != 0)
+        {
+            const QString message = d_lnb_lo != 0
+                ? tr("TX is disabled while an RX LNB/transverter LO is configured")
+                : reason.empty()
+                    ? tr("TX is disabled")
+                    : QString::fromStdString(reason);
+            remote->completePtt(request_id, false, false, message);
+            return;
+        }
+
+        const double tx_frequency =
+            static_cast<double>(d_hw_freq) + rx->get_filter_offset();
+        const double sample_rate = rx->get_input_rate();
+
+        d_tx_remote_request_id = request_id;
+        d_tx_remote_owner = owner_id;
+        suspendReceiverForTx();
+        d_tx_busy = true;
+        uiDockTx->setBusy(true);
+        remote->setTxState(false, true, owner_id);
+
+        if (!QMetaObject::invokeMethod(
+                d_tx_worker,
+                "requestKey",
+                Qt::QueuedConnection,
+                Q_ARG(quint64, owner_id),
+                Q_ARG(int, uiDockTx->mode()),
+                Q_ARG(double, tx_frequency),
+                Q_ARG(double, sample_rate),
+                Q_ARG(double, uiDockTx->micGain()),
+                Q_ARG(double, uiDockTx->txGain()),
+                Q_ARG(QString, uiDockTx->audioDevice())))
+        {
+            d_tx_busy = false;
+            d_tx_remote_request_id = 0U;
+            d_tx_remote_owner = 0U;
+            remote->setTxState(false, false, 0U);
+            remote->completePtt(
+                request_id, false, false, tr("Failed to queue TX transition"));
+            uiDockTx->setBusy(false);
+            resumeReceiverAfterTx();
+            updateTxCapability();
+        }
+        return;
+    }
+
+    if (!d_tx_suspended || d_tx_remote_owner != owner_id)
+    {
+        remote->completePtt(
+            request_id, false, d_tx_suspended, tr("Remote client does not own PTT"));
+        return;
+    }
+
+    d_tx_remote_request_id = request_id;
+    d_tx_busy = true;
+    uiDockTx->setBusy(true);
+    remote->setTxState(true, true, owner_id);
+
+    if (!QMetaObject::invokeMethod(
+            d_tx_worker,
+            "requestUnkey",
+            Qt::QueuedConnection,
+            Q_ARG(quint64, owner_id)))
+    {
+        d_tx_busy = false;
+        d_tx_remote_request_id = 0U;
+        d_tx_fault = true;
+        remote->completePtt(
+            request_id, false, true, tr("Failed to queue RX restoration"));
+        remote->setTxFault(true);
+        uiDockTx->setCapability(
+            false, tr("Failed to queue RX restoration; restart Gqrx"));
+    }
+}
+
+void MainWindow::onRemotePttOwnerDisconnected(quint64 owner_id)
+{
+    if (owner_id == 0U || owner_id != d_tx_remote_owner)
+        return;
+
+    d_tx_disconnected_owner = owner_id;
+
+    // If key/unkey is already in flight, the completion handler will perform
+    // any required automatic release.
+    if (d_tx_busy)
+        return;
+
+    if (!d_tx_suspended)
+    {
+        d_tx_disconnected_owner = 0U;
+        d_tx_remote_owner = 0U;
+        return;
+    }
+
+    d_tx_busy = true;
+    uiDockTx->setBusy(true);
+    remote->setTxState(true, true, owner_id);
+
+    if (!QMetaObject::invokeMethod(
+            d_tx_worker,
+            "requestUnkey",
+            Qt::QueuedConnection,
+            Q_ARG(quint64, owner_id)))
+    {
+        d_tx_busy = false;
+        d_tx_fault = true;
+        remote->setTxFault(true);
+        uiDockTx->setCapability(
+            false, tr("Remote PTT owner disconnected; RX restoration could not be queued"));
+    }
+}
+
 void MainWindow::onTxTransitionFinished(quint64 owner,
                                         bool keyed,
                                         bool ok,
@@ -1241,8 +1389,11 @@ void MainWindow::onTxTransitionFinished(quint64 owner,
                                         const QString &error)
 {
     static const quint64 gui_owner = 1U;
-    if (owner != gui_owner)
-        return;
+    const bool remote_owner = owner != gui_owner;
+    const quint64 request_id =
+        remote_owner && owner == d_tx_remote_owner
+            ? d_tx_remote_request_id
+            : 0U;
 
     d_tx_busy = false;
     uiDockTx->setBusy(false);
@@ -1254,13 +1405,63 @@ void MainWindow::onTxTransitionFinished(quint64 owner,
     {
         d_tx_fault = false;
         uiDockTx->setActive(true);
-        uiDockTx->setStatus(tr("Transmit active"));
+
+        if (remote_owner)
+        {
+            d_tx_remote_owner = owner;
+            remote->setTxState(true, false, owner);
+            if (request_id != 0U)
+                remote->completePtt(request_id, true, true, error);
+            d_tx_remote_request_id = 0U;
+
+            // A remote owner that vanished while keying must not leave an
+            // unattended Gqrx-owned TX epoch active.
+            if (d_tx_disconnected_owner == owner)
+            {
+                d_tx_disconnected_owner = 0U;
+                d_tx_busy = true;
+                uiDockTx->setBusy(true);
+                remote->setTxState(true, true, owner);
+                if (!QMetaObject::invokeMethod(
+                        d_tx_worker,
+                        "requestUnkey",
+                        Qt::QueuedConnection,
+                        Q_ARG(quint64, owner)))
+                {
+                    d_tx_busy = false;
+                    d_tx_fault = true;
+                    remote->setTxFault(true);
+                }
+            }
+            else
+            {
+                // Disable local PTT while the remote client owns TX.
+                uiDockTx->setBusy(true);
+                uiDockTx->setStatus(tr("Transmit active — remote owner"));
+            }
+        }
+        else
+        {
+            remote->setTxState(true, false, 0U);
+            uiDockTx->setStatus(tr("Transmit active"));
+        }
         return;
     }
 
     if (state == tx_transition::state::rx)
     {
+        if (remote_owner && request_id != 0U)
+            remote->completePtt(request_id, ok, false, error);
+
+        d_tx_remote_request_id = 0U;
+        d_tx_remote_owner = 0U;
+        if (d_tx_disconnected_owner == owner)
+            d_tx_disconnected_owner = 0U;
+
         d_tx_fault = false;
+        remote->setTxState(false, false, 0U);
+        remote->setTxFault(false);
+        uiDockTx->setBusy(false);
         uiDockTx->setActive(false);
         resumeReceiverAfterTx();
         updateTxCapability();
@@ -1272,7 +1473,12 @@ void MainWindow::onTxTransitionFinished(quint64 owner,
         return;
     }
 
+    if (remote_owner && request_id != 0U)
+        remote->completePtt(request_id, false, false, error);
+
+    d_tx_remote_request_id = 0U;
     d_tx_fault = true;
+    remote->setTxFault(true);
     uiDockTx->setActive(false);
     const QString message = error.isEmpty()
         ? tr("RX/TX ownership fault; restart Gqrx")
