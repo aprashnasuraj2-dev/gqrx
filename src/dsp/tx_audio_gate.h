@@ -59,6 +59,7 @@ protected:
 
 private:
     const std::size_t d_drain_samples;
+    std::atomic<bool> d_drain_requested;
     std::atomic<std::size_t> d_remaining;
     std::atomic<state> d_state;
 };
