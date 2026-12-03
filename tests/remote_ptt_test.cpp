@@ -74,7 +74,6 @@ void test_deferred_owner_aware_ptt()
 
     quint64 disconnected_owner = 0U;
     double changed_mic_gain = -1.0;
-    double changed_rf_power = -1.0;
 
     QObject::connect(
         &remote,
@@ -97,12 +96,6 @@ void test_deferred_owner_aware_ptt()
         [&](double value) {
             changed_mic_gain = value;
         });
-    QObject::connect(
-        &remote,
-        &RemoteControl::txRfPowerChanged,
-        [&](double value) {
-            changed_rf_power = value;
-        });
 
     QTcpSocket first;
     QTcpSocket second;
@@ -111,17 +104,14 @@ void test_deferred_owner_aware_ptt()
 
     // Hamlib RFPOWER and MICGAIN are normalized [0,1] controls. They are
     // writable only while the TX runtime is idle.
-    remote.setTxLevels(0.5, 0.25);
-    TEST_CHECK(send_and_read(first, "l RFPOWER\n") == QByteArray("0.250\n"));
-    TEST_CHECK(send_and_read(first, "l MICGAIN\n") == QByteArray("0.500\n"));
+    remote.setTxMicGain(0.5);
+    TEST_CHECK(send_and_read(first, "l RFPOWER\n") == QByteArray("RPRT 1\n"));
     TEST_CHECK(send_and_read(first, "L RFPOWER 0.700\n") ==
-               QByteArray("RPRT 0\n"));
-    TEST_CHECK(changed_rf_power == 0.7);
+               QByteArray("RPRT 1\n"));
+    TEST_CHECK(send_and_read(first, "l MICGAIN\n") == QByteArray("0.500\n"));
     TEST_CHECK(send_and_read(first, "L MICGAIN 0.600\n") ==
                QByteArray("RPRT 0\n"));
     TEST_CHECK(changed_mic_gain == 0.6);
-    TEST_CHECK(send_and_read(first, "L RFPOWER 1.100\n") ==
-               QByteArray("RPRT 1\n"));
     TEST_CHECK(send_and_read(first, "L MICGAIN -0.1\n") ==
                QByteArray("RPRT 1\n"));
 
@@ -150,7 +140,7 @@ void test_deferred_owner_aware_ptt()
                QByteArray("RPRT 1\n"));
     TEST_CHECK(send_and_read(first, "L MICGAIN 0.400\n") ==
                QByteArray("RPRT 1\n"));
-    TEST_CHECK(send_and_read(first, "l RFPOWER\n") == QByteArray("0.700\n"));
+    TEST_CHECK(send_and_read(first, "l RFPOWER\n") == QByteArray("RPRT 1\n"));
     TEST_CHECK(send_and_read(first, "l MICGAIN\n") == QByteArray("0.600\n"));
 
     // A different client cannot release another client's TX epoch.
