@@ -1,4 +1,5 @@
-#include "applications/gqrx/tx_transition.h"\n#include "applications/gqrx/tx_device_identity.h"
+#include "applications/gqrx/tx_transition.h"
+#include "applications/gqrx/tx_device_identity.h"
 #include "dsp/bounded_sample_queue.h"
 
 #include <algorithm>
@@ -7,8 +8,60 @@
 #include <chrono>
 #include <cstdint>
 #include <iostream>
+#include <map>
 #include <string>
 #include <thread>
+
+
+static void test_device_identity()
+{
+    using backend = tx_device_identity::backend;
+    std::string reason;
+
+    assert(tx_device_identity::classify({{"uhd", ""}, {"serial", "ABC123"}}, reason) == backend::uhd);
+    assert(reason.empty());
+    assert(tx_device_identity::classify({{"uhd", ""}, {"addr", "192.0.2.10"}}, reason) == backend::uhd);
+    assert(tx_device_identity::classify({{"uhd", ""}}, reason) == backend::unsupported);
+
+    assert(tx_device_identity::classify({{"hackrf", "a1b2c3"}}, reason) == backend::hackrf);
+    assert(tx_device_identity::classify({{"hackrf", "0"}}, reason) == backend::unsupported);
+    assert(tx_device_identity::classify({{"hackrf", "12345"}}, reason) == backend::unsupported);
+
+    assert(tx_device_identity::classify(
+        {{"soapy", "2"}, {"driver", "plutosdr"}, {"uri", "usb:1.2.3"}}, reason) == backend::soapy_pluto);
+    assert(tx_device_identity::classify(
+        {{"soapy", "0"}, {"driver", "PlutoSDR"}, {"hostname", "pluto.local"}}, reason) == backend::soapy_pluto);
+    assert(tx_device_identity::classify(
+        {{"soapy", "0"}, {"driver", "plutosdr"}}, reason) == backend::unsupported);
+    assert(tx_device_identity::classify(
+        {{"soapy", "0"}, {"driver", "rtlsdr"}, {"serial", "1"}}, reason) == backend::unsupported);
+
+    assert(tx_device_identity::classify({{"rtl", "0"}}, reason) == backend::unsupported);
+    assert(tx_device_identity::classify({{"file", "capture.cfile"}}, reason) == backend::unsupported);
+    assert(tx_device_identity::classify(
+        {{"uhd", ""}, {"serial", "A"}, {"hackrf", "abcdef"}}, reason) == backend::unsupported);
+    assert(tx_device_identity::classify({}, reason) == backend::unsupported);
+
+    std::map<std::string, std::string> normalized;
+    assert(tx_device_identity::normalize(
+        {{"uhd", "0"}, {"serial", "ABC123"}, {"recv_frame_size", "8192"}, {"subdev", "A:0"}},
+        normalized, reason) == backend::uhd);
+    assert(normalized == (std::map<std::string, std::string>{{"serial", "ABC123"}, {"uhd", ""}}));
+
+    assert(tx_device_identity::normalize(
+        {{"hackrf", "abcdef"}, {"buffers", "64"}}, normalized, reason) == backend::hackrf);
+    assert(normalized == (std::map<std::string, std::string>{{"hackrf", "abcdef"}}));
+
+    assert(tx_device_identity::normalize(
+        {{"soapy", "7"}, {"driver", "PlutoSDR"}, {"uri", "usb:1.2.3"},
+         {"hostname", "pluto.local"}, {"label", "PlutoSDR #7"}, {"bufferLength", "32768"}},
+        normalized, reason) == backend::soapy_pluto);
+    assert(normalized == (std::map<std::string, std::string>{
+        {"driver", "plutosdr"}, {"hostname", "pluto.local"}, {"soapy", ""}, {"uri", "usb:1.2.3"}}));
+
+    assert(tx_device_identity::normalize({{"rtl", "0"}}, normalized, reason) == backend::unsupported);
+    assert(normalized.empty());
+}
 
 static void test_queue()
 {
@@ -191,12 +244,14 @@ static void test_transitions()
     {
         fake_ops ops; ops.fail_first = fake_ops::op::start_tx; ops.fail_second = fake_ops::op::release_tx; tx_transition t(ops);
         assert(!t.key(1) && t.current_state() == tx_transition::state::fault);
+        assert(t.owner() == 1);
         invariant(ops);
     }
 
     for (auto recovery : {fake_ops::op::acquire_rx, fake_ops::op::start_rx}) {
         fake_ops ops; ops.fail_first = fake_ops::op::acquire_tx; ops.fail_second = recovery; tx_transition t(ops);
         assert(!t.key(1) && t.current_state() == tx_transition::state::fault);
+        assert(t.owner() == 1);
         invariant(ops);
     }
 
@@ -215,19 +270,20 @@ static void test_transitions()
         assert(t.owner() == tx_transition::no_owner);
         assert(t.key(101));
         assert(t.owner() == 101);
-        assert(t.key(101));
+        assert(t.key(101)); // keyboard auto-repeat / repeated rigctl request
         assert(!t.key(202));
         assert(!t.unkey(202));
         assert(t.current_state() == tx_transition::state::tx);
         assert(t.owner() == 101);
         assert(t.unkey(101));
         assert(t.owner() == tx_transition::no_owner);
-        assert(t.unkey(101));
+        assert(t.unkey(101)); // repeated RX request is idempotent
     }
 }
 
 int main()
 {
+    test_device_identity();
     test_queue();
     test_queue_timed_wait();
     test_queue_wakeup_and_concurrency();

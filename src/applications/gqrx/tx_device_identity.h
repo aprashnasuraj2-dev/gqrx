@@ -100,7 +100,54 @@ public:
         return backend::unsupported;
     }
 
+    static backend normalize(const std::map<std::string, std::string> &args,
+                             std::map<std::string, std::string> &normalized,
+                             std::string &reason)
+    {
+        normalized.clear();
+        const backend type = classify(args, reason);
+        if (type == backend::unsupported)
+            return type;
+
+        switch (type)
+        {
+        case backend::uhd:
+            normalized["uhd"] = "";
+            copy_if_present(args, normalized, "serial");
+            copy_if_present(args, normalized, "addr");
+            break;
+
+        case backend::hackrf:
+            normalized["hackrf"] = value(args, "hackrf");
+            break;
+
+        case backend::soapy_pluto:
+            normalized["soapy"] = "";
+            normalized["driver"] = "plutosdr";
+            copy_if_present(args, normalized, "uri");
+            copy_if_present(args, normalized, "hostname");
+            copy_if_present(args, normalized, "serial");
+            copy_if_present(args, normalized, "hw_serial");
+            break;
+
+        case backend::unsupported:
+            break;
+        }
+
+        return type;
+    }
+
 private:
+    static void copy_if_present(
+        const std::map<std::string, std::string> &source,
+        std::map<std::string, std::string> &destination,
+        const std::string &key)
+    {
+        const auto it = source.find(key);
+        if (it != source.end() && !it->second.empty())
+            destination[key] = it->second;
+    }
+
     static std::string value(const std::map<std::string, std::string> &args,
                              const std::string &key)
     {
