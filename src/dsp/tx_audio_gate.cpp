@@ -27,6 +27,7 @@ tx_audio_gate::tx_audio_gate(std::size_t drain_samples)
                 gr::io_signature::make(1, 1, sizeof(float)),
                 gr::io_signature::make(1, 1, sizeof(float))),
       d_drain_samples(drain_samples),
+      d_drain_requested(false),
       d_remaining(0U),
       d_state(state::active)
 {
@@ -36,20 +37,18 @@ tx_audio_gate::~tx_audio_gate() = default;
 
 bool tx_audio_gate::request_drain()
 {
-    state expected = state::active;
-    d_remaining.store(d_drain_samples, std::memory_order_relaxed);
-    if (!d_state.compare_exchange_strong(
-            expected, state::draining,
-            std::memory_order_release,
+    bool expected = false;
+    if (!d_drain_requested.compare_exchange_strong(
+            expected, true,
+            std::memory_order_acq_rel,
             std::memory_order_acquire))
-    {
-        d_remaining.store(
-            expected == state::draining
-                ? d_remaining.load(std::memory_order_relaxed)
-                : 0U,
-            std::memory_order_relaxed);
         return false;
-    }
+
+    if (d_state.load(std::memory_order_acquire) != state::active)
+        return false;
+
+    d_remaining.store(d_drain_samples, std::memory_order_relaxed);
+    d_state.store(state::draining, std::memory_order_release);
     return true;
 }
 
