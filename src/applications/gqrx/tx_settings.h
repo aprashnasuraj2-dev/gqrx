@@ -45,23 +45,37 @@ public:
             return fail(reason, "voice passband must be finite, positive and ordered");
         if (!(voice_high_hz < audio_rate / 2.0))
             return fail(reason, "voice passband exceeds audio Nyquist frequency");
-        if (!(am_depth > 0.0 && am_depth < 1.0) || !std::isfinite(am_depth))
-            return fail(reason, "AM modulation depth must be in (0, 1)");
-        if (!positive_finite(nfm_deviation_hz))
-            return fail(reason, "NFM deviation must be finite and positive");
-        if (!(fm_preemphasis_tau >= 0.0) || !std::isfinite(fm_preemphasis_tau))
-            return fail(reason, "FM pre-emphasis time constant must be finite and non-negative");
 
         const double half_rate = sample_rate / 2.0;
-        if (modulation == mode::nfm)
+        switch (modulation)
         {
+        case mode::am:
+            if (!(am_depth > 0.0 && am_depth < 1.0) ||
+                !std::isfinite(am_depth))
+                return fail(reason, "AM modulation depth must be in (0, 1)");
+            if (!(voice_high_hz < half_rate))
+                return fail(reason, "TX sample rate is too low for configured voice bandwidth");
+            break;
+
+        case mode::usb:
+        case mode::lsb:
+            if (!(voice_high_hz < half_rate))
+                return fail(reason, "TX sample rate is too low for configured voice bandwidth");
+            break;
+
+        case mode::nfm:
+            if (!positive_finite(nfm_deviation_hz))
+                return fail(reason, "NFM deviation must be finite and positive");
+            if (!(fm_preemphasis_tau >= 0.0) ||
+                !std::isfinite(fm_preemphasis_tau))
+                return fail(reason, "FM pre-emphasis time constant must be finite and non-negative");
             // Carson's rule gives a conservative occupied half-bandwidth.
             if (!(nfm_deviation_hz + voice_high_hz < half_rate))
                 return fail(reason, "TX sample rate is too low for configured NFM deviation and audio bandwidth");
-        }
-        else if (!(voice_high_hz < half_rate))
-        {
-            return fail(reason, "TX sample rate is too low for configured voice bandwidth");
+            break;
+
+        default:
+            return fail(reason, "unsupported TX modulation mode");
         }
 
         reason.clear();
