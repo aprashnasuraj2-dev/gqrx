@@ -72,8 +72,12 @@ public:
         case mode::nfm:
             if (!positive_finite(nfm_deviation_hz))
                 return fail(reason, "NFM deviation must be finite and positive");
-            // Carson's rule gives a conservative occupied half-bandwidth.
-            if (!(nfm_deviation_hz + voice_high_hz < half_rate))
+            // Carson's rule uses the highest modulating frequency. The
+            // finite voice FIR still has transition-band energy above the
+            // nominal passband edge, so include that width in the conservative
+            // Nyquist guard instead of certifying energy past half-rate.
+            if (!(nfm_deviation_hz + voice_high_hz +
+                  voice_transition_hz < half_rate))
                 return fail(reason, "TX sample rate is too low for configured NFM deviation and audio bandwidth");
             break;
 

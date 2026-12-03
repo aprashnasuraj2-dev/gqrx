@@ -75,9 +75,9 @@ static void test_sample_rate_guards()
     auto nfm = valid_settings(tx_settings::mode::nfm);
     nfm.sample_rate = 48000.0;
     nfm.voice_high_hz = 3000.0;
-    nfm.nfm_deviation_hz = 21000.0;
+    nfm.nfm_deviation_hz = 20800.0;
     TEST_CHECK(!nfm.validate(reason));
-    nfm.nfm_deviation_hz = 20000.0;
+    nfm.nfm_deviation_hz = 20799.0;
     TEST_CHECK(nfm.validate(reason));
 }
 
