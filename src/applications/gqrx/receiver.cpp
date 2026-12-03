@@ -175,6 +175,40 @@ void receiver::stop()
     }
 }
 
+void receiver::disconnect_input_chain()
+{
+    if (d_decim >= 2)
+    {
+        tb->disconnect(src, 0, input_decim, 0);
+        tb->disconnect(input_decim, 0, iq_swap, 0);
+        if (d_recording_iq)
+            tb->disconnect(input_decim, 0, iq_sink, 0);
+    }
+    else
+    {
+        tb->disconnect(src, 0, iq_swap, 0);
+        if (d_recording_iq)
+            tb->disconnect(src, 0, iq_sink, 0);
+    }
+}
+
+void receiver::connect_input_chain()
+{
+    if (d_decim >= 2)
+    {
+        tb->connect(src, 0, input_decim, 0);
+        tb->connect(input_decim, 0, iq_swap, 0);
+        if (d_recording_iq)
+            tb->connect(input_decim, 0, iq_sink, 0);
+    }
+    else
+    {
+        tb->connect(src, 0, iq_swap, 0);
+        if (d_recording_iq)
+            tb->connect(src, 0, iq_sink, 0);
+    }
+}
+
 /**
  * @brief Select new input device.
  * @param device
@@ -197,15 +231,7 @@ void receiver::set_input_device(const std::string device)
         tb->wait();
     }
 
-    if (d_decim >= 2)
-    {
-        tb->disconnect(src, 0, input_decim, 0);
-        tb->disconnect(input_decim, 0, iq_swap, 0);
-    }
-    else
-    {
-        tb->disconnect(src, 0, iq_swap, 0);
-    }
+    disconnect_input_chain();
 
     // From this point on there is no live source matching input_devstr.
     // Commit a new descriptor only after the corresponding source opens.
@@ -237,15 +263,7 @@ void receiver::set_input_device(const std::string device)
     if(src->get_sample_rate() != 0)
         set_input_rate(src->get_sample_rate());
 
-    if (d_decim >= 2)
-    {
-        tb->connect(src, 0, input_decim, 0);
-        tb->connect(input_decim, 0, iq_swap, 0);
-    }
-    else
-    {
-        tb->connect(src, 0, iq_swap, 0);
-    }
+    connect_input_chain();
 
     if (d_running)
         tb->start();
@@ -386,15 +404,7 @@ unsigned int receiver::set_input_decim(unsigned int decim)
         tb->wait();
     }
 
-    if (d_decim >= 2)
-    {
-        tb->disconnect(src, 0, input_decim, 0);
-        tb->disconnect(input_decim, 0, iq_swap, 0);
-    }
-    else
-    {
-        tb->disconnect(src, 0, iq_swap, 0);
-    }
+    disconnect_input_chain();
 
     input_decim.reset();
     d_decim = decim;
@@ -427,15 +437,7 @@ unsigned int receiver::set_input_decim(unsigned int decim)
     rx->set_quad_rate(d_quad_rate);
     iq_fft->set_quad_rate(d_decim_rate);
 
-    if (d_decim >= 2)
-    {
-        tb->connect(src, 0, input_decim, 0);
-        tb->connect(input_decim, 0, iq_swap, 0);
-    }
-    else
-    {
-        tb->connect(src, 0, iq_swap, 0);
-    }
+    connect_input_chain();
 
 #ifdef CUSTOM_AIRSPY_KERNELS
     if (input_devstr.find("airspy") != std::string::npos)

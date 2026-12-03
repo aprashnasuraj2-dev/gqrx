@@ -232,6 +232,8 @@ public:
 
 private:
     void        connect_all(rx_chain type);
+    void        disconnect_input_chain();
+    void        connect_input_chain();
 
 private:
     bool        d_running;          /*!< Whether receiver is running or not. */
