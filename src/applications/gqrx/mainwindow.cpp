@@ -1085,8 +1085,25 @@ void MainWindow::updateTxCapability()
     tx_device_identity::backend backend =
         tx_device_identity::backend::unsupported;
 
-    bool supported = tx_device_descriptor::normalize_for_tx(
+    const bool identity_supported = tx_device_descriptor::normalize_for_tx(
         rx->get_input_device(), normalized, backend, reason);
+    const bool tx_configured =
+        m_settings && m_settings->value("input/tx_enabled", false).toBool();
+
+    // Hide every TX entry point unless this input profile explicitly opted in
+    // and its live descriptor has a supported stable TX identity. This is a
+    // configuration gate, separate from the dock's moment-to-moment arm switch.
+    const bool show_tx_ui = tx_configured && identity_supported;
+    uiDockTx->toggleViewAction()->setVisible(show_tx_ui);
+    if (!show_tx_ui)
+        uiDockTx->hide();
+
+    bool supported = identity_supported && tx_configured;
+    if (!tx_configured)
+    {
+        supported = false;
+        reason = "TX is disabled in the I/O device configuration";
+    }
 
     if (supported && d_lnb_lo != 0)
     {
