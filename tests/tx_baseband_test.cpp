@@ -75,10 +75,10 @@ void test_drain_budget()
     auto usb_96 = make_tx_baseband(tx_modulation::usb, 96000.0);
 
     TEST_CHECK(am_48->drain_input_samples() == 0U);
-    TEST_CHECK(usb_48->drain_input_samples() == 256U);
+    TEST_CHECK(usb_48->drain_input_samples() == 257U);
     TEST_CHECK(am_96->drain_input_samples() > 0U);
     TEST_CHECK(usb_96->drain_input_samples() ==
-               am_96->drain_input_samples() + 256U);
+               am_96->drain_input_samples() + 257U);
 }
 
 void test_rate(double output_rate)
