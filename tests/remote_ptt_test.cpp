@@ -1,0 +1,175 @@
+#include "applications/gqrx/remote_control.h"
+#include "test_check.h"
+
+#include <QCoreApplication>
+#include <QElapsedTimer>
+#include <QHostAddress>
+#include <QTcpServer>
+#include <QTcpSocket>
+#include <QThread>
+
+#include <functional>
+#include <string>
+
+namespace
+{
+
+bool spin_until(const std::function<bool()> &predicate, int timeout_ms = 2000)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (!predicate() && timer.elapsed() < timeout_ms)
+    {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        QThread::msleep(1);
+    }
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    return predicate();
+}
+
+quint16 reserve_port()
+{
+    QTcpServer probe;
+    TEST_CHECK(probe.listen(QHostAddress::LocalHost, 0));
+    const quint16 port = probe.serverPort();
+    probe.close();
+    return port;
+}
+
+void connect_client(QTcpSocket &socket, quint16 port)
+{
+    socket.connectToHost(QHostAddress::LocalHost, port);
+    TEST_CHECK(spin_until([&]() {
+        return socket.state() == QAbstractSocket::ConnectedState;
+    }));
+}
+
+QByteArray send_and_read(QTcpSocket &socket,
+                         const QByteArray &command,
+                         int timeout_ms = 2000)
+{
+    TEST_CHECK(socket.write(command) == command.size());
+    TEST_CHECK(socket.flush());
+    TEST_CHECK(spin_until([&]() {
+        return socket.bytesAvailable() > 0;
+    }, timeout_ms));
+    return socket.readAll();
+}
+
+void test_deferred_owner_aware_ptt()
+{
+    RemoteControl remote;
+    const quint16 port = reserve_port();
+    remote.setPort(port);
+    remote.setHosts(QStringList() << "127.0.0.1");
+    remote.setTxAvailable(true);
+    remote.start_server();
+
+    struct request_state {
+        bool seen = false;
+        bool keyed = false;
+        quint64 request_id = 0U;
+        quint64 owner_id = 0U;
+    } request;
+
+    quint64 disconnected_owner = 0U;
+
+    QObject::connect(
+        &remote,
+        &RemoteControl::pttRequested,
+        [&](bool keyed, quint64 request_id, quint64 owner_id) {
+            request.seen = true;
+            request.keyed = keyed;
+            request.request_id = request_id;
+            request.owner_id = owner_id;
+        });
+    QObject::connect(
+        &remote,
+        &RemoteControl::pttOwnerDisconnected,
+        [&](quint64 owner_id) {
+            disconnected_owner = owner_id;
+        });
+
+    QTcpSocket first;
+    QTcpSocket second;
+    connect_client(first, port);
+    connect_client(second, port);
+
+    // A key request is deferred until the hardware transition reports back.
+    TEST_CHECK(first.write("T 1\n") == 4);
+    TEST_CHECK(first.flush());
+    TEST_CHECK(spin_until([&]() { return request.seen; }));
+    TEST_CHECK(request.keyed);
+    TEST_CHECK(request.request_id != 0U);
+    TEST_CHECK(request.owner_id >= 100U);
+
+    for (int i = 0; i < 20; ++i)
+    {
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+        QThread::msleep(1);
+    }
+    TEST_CHECK(first.bytesAvailable() == 0);
+
+    const quint64 first_owner = request.owner_id;
+    const quint64 key_request = request.request_id;
+    remote.completePtt(key_request, true, true, QString());
+    TEST_CHECK(spin_until([&]() { return first.bytesAvailable() > 0; }));
+    TEST_CHECK(first.readAll() == QByteArray("RPRT 0\n"));
+    TEST_CHECK(send_and_read(first, "t\n") == QByteArray("1\n"));
+
+    // A different client cannot release another client's TX epoch.
+    request = request_state();
+    TEST_CHECK(send_and_read(second, "T 0\n") == QByteArray("RPRT 1\n"));
+    TEST_CHECK(!request.seen);
+
+    // The owning client can release using the Hamlib function form.
+    request = request_state();
+    TEST_CHECK(first.write("U PTT 0\n") == 8);
+    TEST_CHECK(first.flush());
+    TEST_CHECK(spin_until([&]() { return request.seen; }));
+    TEST_CHECK(!request.keyed);
+    TEST_CHECK(request.owner_id == first_owner);
+    TEST_CHECK(first.bytesAvailable() == 0);
+    remote.completePtt(request.request_id, true, false, QString());
+    TEST_CHECK(spin_until([&]() { return first.bytesAvailable() > 0; }));
+    TEST_CHECK(first.readAll() == QByteArray("RPRT 0\n"));
+    TEST_CHECK(send_and_read(first, "\\get_ptt\n") == QByteArray("0\n"));
+
+    // During receiver ownership suspension only PTT and connection close are
+    // accepted; ordinary tuning cannot race the worker-owned handoff.
+    remote.setTxSuspended(true);
+    TEST_CHECK(send_and_read(first, "F 145100000\n") == QByteArray("RPRT 1\n"));
+    TEST_CHECK(send_and_read(first, "t\n") == QByteArray("0\n"));
+    remote.setTxSuspended(false);
+
+    // Key again, then prove disconnect reports the owning identity.
+    request = request_state();
+    TEST_CHECK(first.write("T 1\n") == 4);
+    TEST_CHECK(first.flush());
+    TEST_CHECK(spin_until([&]() { return request.seen; }));
+    TEST_CHECK(request.owner_id == first_owner);
+    remote.completePtt(request.request_id, true, true, QString());
+    TEST_CHECK(spin_until([&]() { return first.bytesAvailable() > 0; }));
+    TEST_CHECK(first.readAll() == QByteArray("RPRT 0\n"));
+
+    first.disconnectFromHost();
+    TEST_CHECK(spin_until([&]() {
+        return disconnected_owner == first_owner;
+    }));
+
+    second.disconnectFromHost();
+    spin_until([&]() {
+        return second.state() == QAbstractSocket::UnconnectedState;
+    });
+
+    remote.stop_server();
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+    QCoreApplication app(argc, argv);
+    test_deferred_owner_aware_ptt();
+    return 0;
+}
