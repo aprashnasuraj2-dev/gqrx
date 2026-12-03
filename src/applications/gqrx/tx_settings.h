@@ -34,8 +34,12 @@ public:
             return fail(reason, "TX frequency must be finite and positive");
         if (!positive_finite(sample_rate))
             return fail(reason, "TX sample rate must be finite and positive");
+        if (sample_rate < default_audio_rate)
+            return fail(reason, "TX sample rate must be at least 48 kHz");
         if (!positive_finite(audio_rate))
             return fail(reason, "audio sample rate must be finite and positive");
+        if (std::abs(audio_rate - default_audio_rate) > 1.0e-9)
+            return fail(reason, "TX audio sample rate must be 48 kHz");
         if (!finite_unit(mic_gain))
             return fail(reason, "microphone gain must be in [0, 1]");
         if (!finite_unit(tx_gain))

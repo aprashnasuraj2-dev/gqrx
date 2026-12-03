@@ -55,18 +55,29 @@ static void test_sample_rate_guards()
 {
     std::string reason;
 
-    auto am = valid_settings(tx_settings::mode::am);
-    am.sample_rate = 6000.0;
-    TEST_CHECK(!am.validate(reason));
-    am.sample_rate = 8000.0;
-    TEST_CHECK(am.validate(reason));
+    // The production baseband modulation domain is fixed at 48 kHz. Reject
+    // lower device rates during side-effect-free settings validation rather
+    // than discovering the incompatibility after TX hardware is opened.
+    for (auto mode : {tx_settings::mode::am, tx_settings::mode::usb,
+                      tx_settings::mode::lsb, tx_settings::mode::nfm})
+    {
+        auto settings = valid_settings(mode);
+        settings.sample_rate = 47999.0;
+        TEST_CHECK(!settings.validate(reason));
+        TEST_CHECK(reason == "TX sample rate must be at least 48 kHz");
 
+        settings.sample_rate = 48000.0;
+        TEST_CHECK(settings.validate(reason));
+    }
+
+    // NFM still applies its own Carson-rule bandwidth guard at the minimum
+    // supported device rate.
     auto nfm = valid_settings(tx_settings::mode::nfm);
-    nfm.nfm_deviation_hz = 5000.0;
+    nfm.sample_rate = 48000.0;
     nfm.voice_high_hz = 3000.0;
-    nfm.sample_rate = 16000.0;
+    nfm.nfm_deviation_hz = 21000.0;
     TEST_CHECK(!nfm.validate(reason));
-    nfm.sample_rate = 20000.0;
+    nfm.nfm_deviation_hz = 20000.0;
     TEST_CHECK(nfm.validate(reason));
 }
 
@@ -79,8 +90,12 @@ static void test_invalid_common_values()
     TEST_CHECK(!settings.validate(reason));
 
     settings = valid_settings(tx_settings::mode::usb);
-    settings.audio_rate = 5000.0;
+    settings.audio_rate = 44100.0;
     TEST_CHECK(!settings.validate(reason));
+    TEST_CHECK(reason == "TX audio sample rate must be 48 kHz");
+
+    settings.audio_rate = tx_settings::default_audio_rate;
+    TEST_CHECK(settings.validate(reason));
 
     settings = valid_settings(tx_settings::mode::usb);
     settings.voice_low_hz = 3500.0;
