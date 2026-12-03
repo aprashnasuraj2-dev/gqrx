@@ -1,5 +1,6 @@
 #include "applications/gqrx/tx_transition.h"
 #include "applications/gqrx/tx_device_identity.h"
+#include "applications/gqrx/tx_device_descriptor.h"
 
 #include "test_check.h"
 
@@ -83,6 +84,57 @@ static void test_device_identity()
 
     TEST_CHECK(tx_device_identity::normalize({{"rtl", "0"}}, normalized, reason) == backend::unsupported);
     TEST_CHECK(normalized.empty());
+}
+
+
+static void test_device_descriptor()
+{
+    using backend = tx_device_identity::backend;
+    std::string descriptor;
+    std::string reason;
+    backend selected = backend::unsupported;
+
+    TEST_CHECK(tx_device_descriptor::normalize_for_tx(
+        "uhd=0,serial=ABC123,recv_frame_size=8192",
+        descriptor, selected, reason));
+    TEST_CHECK(selected == backend::uhd);
+    TEST_CHECK(descriptor == "serial=ABC123,uhd");
+    TEST_CHECK(reason.empty());
+
+    TEST_CHECK(tx_device_descriptor::normalize_for_tx(
+        "uhd=0,serial='ABC 123',recv_frame_size=8192",
+        descriptor, selected, reason));
+    TEST_CHECK(selected == backend::uhd);
+    TEST_CHECK(descriptor == "serial='ABC 123',uhd");
+
+    TEST_CHECK(tx_device_descriptor::normalize_for_tx(
+        "hackrf=abcdef,buffers=64",
+        descriptor, selected, reason));
+    TEST_CHECK(selected == backend::hackrf);
+    TEST_CHECK(descriptor == "hackrf=abcdef");
+
+    TEST_CHECK(tx_device_descriptor::normalize_for_tx(
+        "soapy=7,driver=PlutoSDR,uri=usb:1.2.3,label='Pluto SDR',bufferLength=32768",
+        descriptor, selected, reason));
+    TEST_CHECK(selected == backend::soapy_pluto);
+    TEST_CHECK(descriptor == "driver=plutosdr,soapy,uri=usb:1.2.3");
+
+    for (const std::string &invalid : {
+             std::string(),
+             std::string("rtl=0"),
+             std::string("hackrf=0"),
+             std::string("soapy=0,driver=plutosdr"),
+             std::string("rtl=0,hackrf=abcdef"),
+             std::string("file=capture.cfile,uhd=0,serial=ABC123")})
+    {
+        descriptor = "stale";
+        selected = backend::uhd;
+        TEST_CHECK(!tx_device_descriptor::normalize_for_tx(
+            invalid, descriptor, selected, reason));
+        TEST_CHECK(descriptor.empty());
+        TEST_CHECK(selected == backend::unsupported);
+        TEST_CHECK(!reason.empty());
+    }
 }
 
 struct fake_ops : tx_transition_ops
@@ -491,6 +543,7 @@ static void test_operation_exceptions()
 int main()
 {
     test_device_identity();
+    test_device_descriptor();
     test_success_and_arbitration();
     test_boolean_failures();
     test_uncertain_acquisition();
