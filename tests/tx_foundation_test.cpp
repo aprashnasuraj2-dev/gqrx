@@ -688,7 +688,9 @@ static void test_operation_exceptions()
         invariant(operations);
     }
 
-    for (auto cleanup_exception : {fake_ops::op::stop_tx, fake_ops::op::release_tx})
+    // A failed start is cleaned with emergency abort + release. Inject
+    // exceptions into the operations that are actually called on that path.
+    for (auto cleanup_exception : {fake_ops::op::abort_tx, fake_ops::op::release_tx})
     {
         fake_ops operations;
         operations.fail_first = fake_ops::op::start_tx;
