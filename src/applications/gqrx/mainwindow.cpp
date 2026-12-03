@@ -195,8 +195,8 @@ MainWindow::MainWindow(const QString& cfgfile, bool edit_conf, QWidget *parent) 
     auto *clear_waterfall_shortcut = new QShortcut(Qt::Key_Delete, this);
     QObject::connect(clear_waterfall_shortcut, SIGNAL(activated()), ui->plotter, SLOT(clearWaterfall()));
 
-    // Momentary hardware keying is handled asynchronously; Ctrl+Space toggles
-    // the same PTT control as the dock button.
+    // Hardware keying is handled asynchronously; Ctrl+Space toggles the same
+    // owner-aware PTT control as the dock button.
     auto *ptt_shortcut =
         new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Space), this);
     // PTT is a deliberate toggle; keyboard auto-repeat must not oscillate
@@ -1088,6 +1088,12 @@ void MainWindow::updateTxCapability()
         reason = "TX is disabled while an RX LNB/transverter LO is configured";
     }
 
+    if (supported && dec_afsk1200 != nullptr)
+    {
+        supported = false;
+        reason = "TX is disabled while the AFSK1200 decoder owns the RX sniffer";
+    }
+
     if (supported && d_tx_fault)
     {
         supported = false;
@@ -1200,6 +1206,14 @@ void MainWindow::requestTxPtt(bool keyed)
             return;
         }
 
+        if (dec_afsk1200 != nullptr)
+        {
+            uiDockTx->setActive(false);
+            uiDockTx->setStatus(
+                tr("TX is disabled while the AFSK1200 decoder is active"));
+            return;
+        }
+
         const double tx_frequency =
             static_cast<double>(d_hw_freq) + rx->get_filter_offset();
         const double sample_rate = rx->get_input_rate();
@@ -1279,13 +1293,15 @@ void MainWindow::requestRemoteTxPtt(bool keyed,
         if (!uiDockTx->txEnabled() ||
             !tx_device_descriptor::normalize_for_tx(
                 rx->get_input_device(), normalized, backend, reason) ||
-            d_lnb_lo != 0)
+            d_lnb_lo != 0 || dec_afsk1200 != nullptr)
         {
             const QString message = d_lnb_lo != 0
                 ? tr("TX is disabled while an RX LNB/transverter LO is configured")
-                : reason.empty()
-                    ? tr("TX is disabled")
-                    : QString::fromStdString(reason);
+                : dec_afsk1200 != nullptr
+                    ? tr("TX is disabled while the AFSK1200 decoder is active")
+                    : reason.empty()
+                        ? tr("TX is disabled")
+                        : QString::fromStdString(reason);
             remote->completePtt(request_id, false, false, message);
             return;
         }
@@ -2696,6 +2712,9 @@ void MainWindow::on_actionRemoteConfig_triggered()
  */
 void MainWindow::on_actionAFSK1200_triggered()
 {
+    if (d_tx_suspended)
+        return;
+
     if (!d_have_audio)
     {
         QMessageBox msg_box;
@@ -2724,6 +2743,7 @@ void MainWindow::on_actionAFSK1200_triggered()
             dec_afsk1200->show();
 
             dec_timer->start(100);
+            updateTxCapability();
         }
         else
             QMessageBox::warning(this, tr("Gqrx error"),
@@ -2748,6 +2768,7 @@ void MainWindow::afsk1200win_closed()
     rx->stop_sniffer();
 
     dec_afsk1200 = nullptr;
+    updateTxCapability();
 }
 
 /** Show DXC Options. */
