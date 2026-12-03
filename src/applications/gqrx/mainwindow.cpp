@@ -450,6 +450,7 @@ MainWindow::~MainWindow()
         d_tx_thread->quit();
         d_tx_thread->wait();
         d_tx_worker = nullptr;
+        d_tx_suspended = false;
     }
 
     on_actionDSP_triggered(false);
@@ -1042,6 +1043,236 @@ void MainWindow::on_clearMarkerButtonA_clicked()
 void MainWindow::on_clearMarkerButtonB_clicked()
 {
     setMarkerB(MARKER_OFF);
+}
+
+void MainWindow::updateTxCapability()
+{
+    if (d_tx_suspended || !uiDockTx)
+        return;
+
+    std::string normalized;
+    std::string reason;
+    tx_device_identity::backend backend =
+        tx_device_identity::backend::unsupported;
+
+    bool supported = tx_device_descriptor::normalize_for_tx(
+        rx->get_input_device(), normalized, backend, reason);
+
+    if (supported && d_lnb_lo != 0)
+    {
+        supported = false;
+        reason = "TX is disabled while an RX LNB/transverter LO is configured";
+    }
+
+    if (supported && d_tx_fault)
+    {
+        supported = false;
+        reason = "TX/RX ownership is faulted; restart Gqrx before transmitting";
+    }
+
+    uiDockTx->setCapability(
+        supported,
+        supported ? tr("Supported TX device")
+                  : QString::fromStdString(reason));
+}
+
+void MainWindow::suspendReceiverForTx()
+{
+    if (d_tx_suspended)
+        return;
+
+    d_tx_dec_timer_active = dec_timer->isActive();
+    d_tx_meter_timer_active = meter_timer->isActive();
+    d_tx_iq_fft_timer_active = iq_fft_timer->isActive();
+    d_tx_audio_fft_timer_active = audio_fft_timer->isActive();
+    d_tx_rds_timer_active = rds_timer->isActive();
+
+    dec_timer->stop();
+    meter_timer->stop();
+    iq_fft_timer->stop();
+    audio_fft_timer->stop();
+    rds_timer->stop();
+
+    ui->centralWidget->setEnabled(false);
+    ui->mainToolBar->setEnabled(false);
+    uiDockInputCtl->setEnabled(false);
+    uiDockRxOpt->setEnabled(false);
+    uiDockAudio->setEnabled(false);
+    uiDockFft->setEnabled(false);
+    uiDockBookmarks->setEnabled(false);
+    uiDockRDS->setEnabled(false);
+    iq_tool->setEnabled(false);
+
+    d_tx_suspended = true;
+}
+
+void MainWindow::resumeReceiverAfterTx()
+{
+    if (!d_tx_suspended || d_tx_fault)
+        return;
+
+    ui->centralWidget->setEnabled(true);
+    ui->mainToolBar->setEnabled(true);
+    uiDockInputCtl->setEnabled(true);
+    uiDockRxOpt->setEnabled(true);
+    uiDockAudio->setEnabled(true);
+    uiDockFft->setEnabled(true);
+    uiDockBookmarks->setEnabled(true);
+    uiDockRDS->setEnabled(true);
+    iq_tool->setEnabled(true);
+
+    if (d_tx_dec_timer_active)
+        dec_timer->start();
+    if (d_tx_meter_timer_active)
+        meter_timer->start();
+    if (d_tx_iq_fft_timer_active)
+        iq_fft_timer->start();
+    if (d_tx_audio_fft_timer_active)
+        audio_fft_timer->start();
+    if (d_tx_rds_timer_active)
+        rds_timer->start();
+
+    d_tx_suspended = false;
+}
+
+void MainWindow::requestTxPtt(bool keyed)
+{
+    static const quint64 gui_owner = 1U;
+
+    if (!d_tx_worker || d_tx_busy || d_tx_fault)
+    {
+        uiDockTx->setActive(false);
+        return;
+    }
+
+    if (keyed)
+    {
+        std::string normalized;
+        std::string reason;
+        tx_device_identity::backend backend =
+            tx_device_identity::backend::unsupported;
+
+        if (!uiDockTx->txEnabled() ||
+            !tx_device_descriptor::normalize_for_tx(
+                rx->get_input_device(), normalized, backend, reason))
+        {
+            uiDockTx->setActive(false);
+            uiDockTx->setStatus(
+                reason.empty()
+                    ? tr("TX is disabled")
+                    : QString::fromStdString(reason));
+            return;
+        }
+
+        if (d_lnb_lo != 0)
+        {
+            uiDockTx->setActive(false);
+            uiDockTx->setStatus(
+                tr("TX is disabled while an RX LNB/transverter LO is configured"));
+            return;
+        }
+
+        const double tx_frequency =
+            static_cast<double>(d_hw_freq) + rx->get_filter_offset();
+        const double sample_rate = rx->get_input_rate();
+
+        suspendReceiverForTx();
+        d_tx_busy = true;
+        uiDockTx->setBusy(true);
+
+        const bool invoked = QMetaObject::invokeMethod(
+            d_tx_worker,
+            "requestKey",
+            Qt::QueuedConnection,
+            Q_ARG(quint64, gui_owner),
+            Q_ARG(int, uiDockTx->mode()),
+            Q_ARG(double, tx_frequency),
+            Q_ARG(double, sample_rate),
+            Q_ARG(double, uiDockTx->micGain()),
+            Q_ARG(double, uiDockTx->txGain()),
+            Q_ARG(QString, uiDockTx->audioDevice()));
+
+        if (!invoked)
+        {
+            d_tx_busy = false;
+            uiDockTx->setBusy(false);
+            uiDockTx->setActive(false);
+            resumeReceiverAfterTx();
+            uiDockTx->setStatus(tr("Failed to queue TX transition"));
+        }
+        return;
+    }
+
+    if (!d_tx_suspended)
+    {
+        uiDockTx->setActive(false);
+        return;
+    }
+
+    d_tx_busy = true;
+    uiDockTx->setBusy(true);
+    const bool invoked = QMetaObject::invokeMethod(
+        d_tx_worker,
+        "requestUnkey",
+        Qt::QueuedConnection,
+        Q_ARG(quint64, gui_owner));
+
+    if (!invoked)
+    {
+        d_tx_busy = false;
+        uiDockTx->setBusy(false);
+        d_tx_fault = true;
+        uiDockTx->setCapability(
+            false, tr("Failed to queue RX restoration; restart Gqrx"));
+    }
+}
+
+void MainWindow::onTxTransitionFinished(quint64 owner,
+                                        bool keyed,
+                                        bool ok,
+                                        int state_value,
+                                        const QString &error)
+{
+    static const quint64 gui_owner = 1U;
+    if (owner != gui_owner)
+        return;
+
+    d_tx_busy = false;
+    uiDockTx->setBusy(false);
+
+    const tx_transition::state state =
+        static_cast<tx_transition::state>(state_value);
+
+    if (state == tx_transition::state::tx && ok)
+    {
+        d_tx_fault = false;
+        uiDockTx->setActive(true);
+        uiDockTx->setStatus(tr("Transmit active"));
+        return;
+    }
+
+    if (state == tx_transition::state::rx)
+    {
+        d_tx_fault = false;
+        uiDockTx->setActive(false);
+        resumeReceiverAfterTx();
+        updateTxCapability();
+
+        if (!ok && !error.isEmpty())
+            uiDockTx->setStatus(
+                keyed ? tr("PTT rejected: %1").arg(error)
+                      : tr("RX restored with warning: %1").arg(error));
+        return;
+    }
+
+    d_tx_fault = true;
+    uiDockTx->setActive(false);
+    const QString message = error.isEmpty()
+        ? tr("RX/TX ownership fault; restart Gqrx")
+        : tr("RX/TX ownership fault: %1").arg(error);
+    uiDockTx->setCapability(false, message);
+    uiDockTx->setStatus(message);
+    ui->statusBar->showMessage(message);
 }
 
 /**
