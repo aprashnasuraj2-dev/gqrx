@@ -531,6 +531,45 @@ static void test_boolean_failures()
         invariant(operations);
     }
 
+    {
+        // If both the ordinary stop and emergency abort fail, do not claim
+        // RF-off or attempt RX reacquisition. release_tx() is still attempted
+        // as best-effort cleanup and must not erase the primary fault.
+        fake_ops operations;
+        tx_transition transition(operations);
+        TEST_CHECK(transition.key(1));
+        operations.fail_first = fake_ops::op::stop_tx;
+        operations.fail_second = fake_ops::op::abort_tx;
+        TEST_CHECK(!transition.unkey(1));
+        TEST_CHECK(transition.current_state() == tx_transition::state::fault);
+        TEST_CHECK(transition.owner() == 1);
+        TEST_CHECK(operations.count(fake_ops::op::abort_tx) == 1U);
+        TEST_CHECK(operations.count(fake_ops::op::release_tx) == 1U);
+        TEST_CHECK(operations.count(fake_ops::op::acquire_rx) == 0U);
+        TEST_CHECK(transition.last_error().find("abort cleanup failed") != std::string::npos);
+        TEST_CHECK(operations.tx_owned);
+        TEST_CHECK(operations.tx_running);
+        invariant(operations);
+    }
+
+    {
+        // A start failure occurs before RF is considered running, but an abort
+        // failure still makes cleanup uncertain even when release succeeds.
+        fake_ops operations;
+        operations.fail_first = fake_ops::op::start_tx;
+        operations.fail_second = fake_ops::op::abort_tx;
+        tx_transition transition(operations);
+        TEST_CHECK(!transition.key(1));
+        TEST_CHECK(transition.current_state() == tx_transition::state::fault);
+        TEST_CHECK(transition.owner() == 1);
+        TEST_CHECK(operations.count(fake_ops::op::abort_tx) == 1U);
+        TEST_CHECK(operations.count(fake_ops::op::release_tx) == 1U);
+        TEST_CHECK(!operations.tx_owned);
+        TEST_CHECK(!operations.tx_running);
+        TEST_CHECK(transition.last_error().find("abort during cleanup failed") != std::string::npos);
+        invariant(operations);
+    }
+
     for (auto recovery_failure : {fake_ops::op::acquire_rx, fake_ops::op::start_rx})
     {
         fake_ops operations;
@@ -585,6 +624,20 @@ static void test_uncertain_acquisition()
 
 static void test_operation_exceptions()
 {
+    {
+        fake_ops operations;
+        operations.throw_first = fake_ops::op::prepare_tx;
+        tx_transition transition(operations);
+        TEST_CHECK(!transition.key(1));
+        TEST_CHECK(transition.current_state() == tx_transition::state::rx);
+        TEST_CHECK(transition.owner() == tx_transition::no_owner);
+        TEST_CHECK(operations.count(fake_ops::op::stop_rx) == 0U);
+        TEST_CHECK(operations.count(fake_ops::op::release_rx) == 0U);
+        TEST_CHECK(transition.last_error().find("preflight") != std::string::npos);
+        TEST_CHECK(transition.last_error().find("threw") != std::string::npos);
+        invariant(operations);
+    }
+
     for (auto operation : {fake_ops::op::stop_rx,
                            fake_ops::op::release_rx,
                            fake_ops::op::acquire_tx})
@@ -610,6 +663,24 @@ static void test_operation_exceptions()
         TEST_CHECK(operations.count(fake_ops::op::release_tx) == 1);
         TEST_CHECK(operations.rx_owned && operations.rx_running);
         TEST_CHECK(!operations.tx_owned && !operations.tx_running);
+        invariant(operations);
+    }
+
+    {
+        fake_ops operations;
+        tx_transition transition(operations);
+        TEST_CHECK(transition.key(1));
+        operations.fail_first = fake_ops::op::stop_tx;
+        operations.throw_first = fake_ops::op::abort_tx;
+        TEST_CHECK(!transition.unkey(1));
+        TEST_CHECK(transition.current_state() == tx_transition::state::fault);
+        TEST_CHECK(transition.owner() == 1);
+        TEST_CHECK(operations.count(fake_ops::op::abort_tx) == 1U);
+        TEST_CHECK(operations.count(fake_ops::op::release_tx) == 1U);
+        TEST_CHECK(operations.count(fake_ops::op::acquire_rx) == 0U);
+        TEST_CHECK(transition.last_error().find("abort TX cleanup threw") != std::string::npos);
+        TEST_CHECK(operations.tx_owned);
+        TEST_CHECK(operations.tx_running);
         invariant(operations);
     }
 
