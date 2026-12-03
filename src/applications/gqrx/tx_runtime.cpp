@@ -204,7 +204,11 @@ bool tx_runtime::stop_rx(std::string &error)
         error.clear();
         return true;
     }
-    return d_rx.stop(error);
+
+    const bool ok = d_rx.stop(error);
+    if (!ok)
+        clear_epoch();
+    return ok;
 }
 
 bool tx_runtime::release_rx(std::string &error)
@@ -214,7 +218,11 @@ bool tx_runtime::release_rx(std::string &error)
         error = "RX release requested without a PTT snapshot";
         return false;
     }
-    return d_rx.release(d_rx_state, error);
+
+    const bool ok = d_rx.release(d_rx_state, error);
+    if (!ok)
+        clear_epoch();
+    return ok;
 }
 
 tx_transition_ops::acquire_result tx_runtime::acquire_tx(std::string &error)
