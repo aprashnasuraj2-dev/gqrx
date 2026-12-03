@@ -61,13 +61,26 @@ public:
 
         if (args.count("uhd") != 0)
         {
-            if (has_value(args, "serial") || has_value(args, "addr"))
+            if (!has_value(args, "serial") && !has_value(args, "addr"))
             {
-                reason.clear();
-                return backend::uhd;
+                reason = "UHD device has no stable serial or address selector";
+                return backend::unsupported;
             }
-            reason = "UHD device has no stable serial or address selector";
-            return backend::unsupported;
+
+            // Gqrx's TX graph owns one complex stream. gr-osmosdr consumes
+            // nchan before constructing the UHD block, so silently dropping a
+            // multi-channel RX selection could change channel topology.
+            const auto nchan = args.find("nchan");
+            if (nchan != args.end() &&
+                !nchan->second.empty() &&
+                nchan->second != "1")
+            {
+                reason = "multi-channel UHD descriptors are not supported for TX";
+                return backend::unsupported;
+            }
+
+            reason.clear();
+            return backend::uhd;
         }
 
         if (args.count("hackrf") != 0)
@@ -122,6 +135,10 @@ public:
             normalized["uhd"] = "";
             copy_if_present(args, normalized, "serial");
             copy_if_present(args, normalized, "addr");
+            // gr-osmosdr applies this after opening the chassis. Preserve the
+            // explicit RF subdevice selection so TX cannot fall back to a
+            // different daughterboard on multi-subdevice USRPs.
+            copy_if_present(args, normalized, "subdev");
             break;
 
         case backend::hackrf:

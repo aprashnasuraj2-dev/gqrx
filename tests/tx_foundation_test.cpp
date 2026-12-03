@@ -26,6 +26,11 @@ static void test_device_identity()
     TEST_CHECK(tx_device_identity::classify({{"uhd", ""}, {"serial", "ABC123"}}, reason) == backend::uhd);
     TEST_CHECK(reason.empty());
     TEST_CHECK(tx_device_identity::classify({{"uhd", ""}, {"addr", "192.0.2.10"}}, reason) == backend::uhd);
+    TEST_CHECK(tx_device_identity::classify(
+        {{"uhd", ""}, {"serial", "ABC123"}, {"nchan", "1"}}, reason) == backend::uhd);
+    TEST_CHECK(tx_device_identity::classify(
+        {{"uhd", ""}, {"serial", "ABC123"}, {"nchan", "2"}}, reason) == backend::unsupported);
+    TEST_CHECK(reason == "multi-channel UHD descriptors are not supported for TX");
     TEST_CHECK(tx_device_identity::classify({{"uhd", ""}}, reason) == backend::unsupported);
 
     TEST_CHECK(tx_device_identity::classify({{"hackrf", "a1b2c3"}}, reason) == backend::hackrf);
@@ -75,7 +80,8 @@ static void test_device_identity()
     TEST_CHECK(tx_device_identity::normalize(
         {{"uhd", "0"}, {"serial", "ABC123"}, {"recv_frame_size", "8192"}, {"subdev", "A:0"}},
         normalized, reason) == backend::uhd);
-    TEST_CHECK(normalized == (std::map<std::string, std::string>{{"serial", "ABC123"}, {"uhd", ""}}));
+    TEST_CHECK(normalized == (std::map<std::string, std::string>{
+        {"serial", "ABC123"}, {"subdev", "A:0"}, {"uhd", ""}}));
 
     TEST_CHECK(tx_device_identity::normalize(
         {{"hackrf", "abcdef"}, {"buffers", "64"}}, normalized, reason) == backend::hackrf);
@@ -106,6 +112,19 @@ static void test_device_descriptor()
     TEST_CHECK(selected == backend::uhd);
     TEST_CHECK(descriptor == "serial=ABC123,uhd");
     TEST_CHECK(reason.empty());
+
+    TEST_CHECK(tx_device_descriptor::normalize_for_tx(
+        "uhd=0,serial=ABC123,subdev=A:0,nchan=1,recv_frame_size=8192",
+        descriptor, selected, reason));
+    TEST_CHECK(selected == backend::uhd);
+    TEST_CHECK(descriptor == "serial=ABC123,subdev=A:0,uhd");
+
+    TEST_CHECK(!tx_device_descriptor::normalize_for_tx(
+        "uhd=0,serial=ABC123,subdev=A:0,nchan=2",
+        descriptor, selected, reason));
+    TEST_CHECK(descriptor.empty());
+    TEST_CHECK(selected == backend::unsupported);
+    TEST_CHECK(reason.find("multi-channel UHD") != std::string::npos);
 
     TEST_CHECK(tx_device_descriptor::normalize_for_tx(
         "uhd=0,serial='ABC 123',recv_frame_size=8192",
