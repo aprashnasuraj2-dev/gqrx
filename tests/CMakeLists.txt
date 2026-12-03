@@ -1,3 +1,21 @@
+add_executable(gqrx_tx_audio_epoch_test
+    tx_audio_epoch_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/dsp/tx_audio_epoch.cpp
+)
+target_include_directories(gqrx_tx_audio_epoch_test PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+)
+target_link_libraries(gqrx_tx_audio_epoch_test PRIVATE
+    gnuradio::gnuradio-blocks
+)
+if(Qt6_FOUND)
+    set_property(TARGET gqrx_tx_audio_epoch_test PROPERTY CXX_STANDARD 17)
+else()
+    set_property(TARGET gqrx_tx_audio_epoch_test PROPERTY CXX_STANDARD 14)
+endif()
+
+add_test(NAME gqrx_tx_audio_epoch_test COMMAND gqrx_tx_audio_epoch_test)
+
 add_executable(gqrx_tx_foundation_test
     tx_foundation_test.cpp
     ${CMAKE_SOURCE_DIR}/src/applications/gqrx/tx_device_descriptor.cpp
