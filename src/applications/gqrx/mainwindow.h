@@ -49,6 +49,8 @@
 #include "applications/gqrx/receiver.h"
 #include "applications/gqrx/tx_worker.h"
 
+class QThread;
+
 namespace Ui {
     class MainWindow;  /*! The main window UI */
 }
