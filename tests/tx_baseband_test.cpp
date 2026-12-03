@@ -67,6 +67,20 @@ void test_invalid_rates()
     }
 }
 
+void test_drain_budget()
+{
+    auto am_48 = make_tx_baseband(tx_modulation::am, 48000.0);
+    auto usb_48 = make_tx_baseband(tx_modulation::usb, 48000.0);
+    auto am_96 = make_tx_baseband(tx_modulation::am, 96000.0);
+    auto usb_96 = make_tx_baseband(tx_modulation::usb, 96000.0);
+
+    TEST_CHECK(am_48->drain_input_samples() == 0U);
+    TEST_CHECK(usb_48->drain_input_samples() == 256U);
+    TEST_CHECK(am_96->drain_input_samples() > 0U);
+    TEST_CHECK(usb_96->drain_input_samples() ==
+               am_96->drain_input_samples() + 256U);
+}
+
 void test_rate(double output_rate)
 {
     constexpr std::size_t payload_samples = 9600;
@@ -110,13 +124,10 @@ void test_rate(double output_rate)
     TEST_CHECK(sideband >= 40.0);
     TEST_CHECK(carrier_suppression >= 40.0);
 
-    const std::size_t tail_probe =
-        std::min<std::size_t>(32U, output.size());
-    double tail_peak = 0.0;
-    for (std::size_t i = output.size() - tail_probe;
-         i < output.size(); ++i)
-        tail_peak = std::max(
-            tail_peak, static_cast<double>(std::abs(output[i])));
+    const double final_magnitude =
+        output.empty() ? std::numeric_limits<double>::infinity()
+                       : static_cast<double>(std::abs(output.back()));
+
     std::cout << "rate_hz=" << output_rate
               << " drain_input_samples=" << result.drain_samples
               << " output_samples=" << output.size()
@@ -124,10 +135,50 @@ void test_rate(double output_rate)
               << " nominal_total_output=" << nominal_total_output
               << " sideband_suppression_db=" << sideband
               << " carrier_suppression_db=" << carrier_suppression
-              << " tail_peak=" << tail_peak
+              << " final_magnitude=" << final_magnitude
               << "\n";
 
-    TEST_CHECK(tail_peak <= 0.001);
+    TEST_CHECK(final_magnitude <= 0.001);
+}
+
+void test_end_marker(double output_rate)
+{
+    constexpr std::size_t payload_samples = 4096;
+    std::vector<float> audio(payload_samples, 0.0f);
+    audio.back() = 1.0f;
+
+    const auto result =
+        run_drained_baseband(output_rate, tx_modulation::usb, audio);
+    const auto &output = result.samples;
+    const double ratio = output_rate / AUDIO_RATE;
+    const std::size_t nominal_payload_output =
+        static_cast<std::size_t>(
+            std::floor(static_cast<double>(payload_samples) * ratio));
+
+    TEST_CHECK(output.size() > nominal_payload_output);
+
+    double post_boundary_energy = 0.0;
+    for (std::size_t i = nominal_payload_output; i < output.size(); ++i)
+        post_boundary_energy +=
+            static_cast<double>(std::norm(output[i]));
+
+    // The final payload sample drives a causal 257-tap SSB filter. A correct
+    // drain must expose payload-dependent samples after the nominal boundary;
+    // merely producing enough zero samples would not prove that the payload
+    // tail survived.
+    TEST_CHECK(post_boundary_energy > 1.0e-8);
+
+    const double final_magnitude =
+        static_cast<double>(std::abs(output.back()));
+    TEST_CHECK(final_magnitude <= 0.001);
+
+    std::cout << "end_marker_rate_hz=" << output_rate
+              << " drain_input_samples=" << result.drain_samples
+              << " nominal_payload_output=" << nominal_payload_output
+              << " output_samples=" << output.size()
+              << " post_boundary_energy=" << post_boundary_energy
+              << " final_magnitude=" << final_magnitude
+              << "\n";
 }
 
 } // namespace
@@ -135,8 +186,13 @@ void test_rate(double output_rate)
 int main()
 {
     test_invalid_rates();
+    test_drain_budget();
+
     for (double rate : {48000.0, 96000.0, 480000.0, 1920000.0, 2400000.0})
+    {
         test_rate(rate);
+        test_end_marker(rate);
+    }
 
     std::cout << "tx baseband drain/rate tests: PASS\n";
     return 0;

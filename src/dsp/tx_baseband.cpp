@@ -68,6 +68,15 @@ tx_baseband::tx_baseband(tx_modulation mode,
 
     d_resampler = gr::filter::pfb_arb_resampler_ccf::make(
         ratio, d_resampler_taps, pfb_filter_size);
+
+    // Gqrx's receiver resampler requests a 4096-item output multiple for
+    // continuous-stream throughput. GNU Radio 3.10 also gives the PFB a
+    // natural output multiple at construction time. Neither constraint is a
+    // correctness requirement, and both can delay finite PTT completion.
+    // Allow the scheduler to choose any output count for this TX-only path;
+    // the actual filter history below is then the only DSP drain budget.
+    d_resampler->set_output_multiple(1);
+
     d_resampler_history =
         static_cast<std::size_t>(d_resampler->taps_per_filter());
 
@@ -90,11 +99,7 @@ double tx_baseband::resampling_ratio() const
 std::size_t tx_baseband::drain_input_samples() const
 {
     std::size_t drain = d_modulator->flush_input_samples();
-    if (d_resampler)
-    {
-        if (d_resampler_history > 0U)
-            drain += d_resampler_history - 1U;
-        drain += scheduler_input_margin;
-    }
+    if (d_resampler_history > 0U)
+        drain += d_resampler_history - 1U;
     return drain;
 }

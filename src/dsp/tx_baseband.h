@@ -48,6 +48,13 @@ public:
 
     double output_rate() const;
     double resampling_ratio() const;
+
+    /**
+     * Number of zero-valued 48 kHz input samples required after the final
+     * payload sample to drain the causal software DSP before dekey.
+     *
+     * Device/driver-specific padding is deliberately outside this contract.
+     */
     std::size_t drain_input_samples() const;
 
 protected:
@@ -58,7 +65,6 @@ protected:
 
 private:
     static constexpr unsigned int pfb_filter_size = 32U;
-    static constexpr std::size_t scheduler_input_margin = 32U;
 
     double d_output_rate;
     tx_modulator_sptr d_modulator;
