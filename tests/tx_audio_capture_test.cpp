@@ -1,7 +1,9 @@
 #include "applications/gqrx/tx_audio_capture.h"
 #include "test_check.h"
 
+#include <chrono>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace
@@ -53,6 +55,33 @@ void test_router_epoch_isolation()
     router->detach();
 }
 
+
+void test_persistent_null_capture()
+{
+#if defined(__linux__)
+    tx_audio_capture capture;
+    std::string error;
+    TEST_CHECK(capture.start("null", error));
+    TEST_CHECK(capture.running());
+
+    const auto epoch = make_tx_audio_epoch_state(4096U, 64U);
+    TEST_CHECK(capture.attach(epoch, error));
+    TEST_CHECK(epoch->wait_for_prefill(std::chrono::milliseconds(500)));
+
+    const auto before_detach = epoch->snapshot();
+    TEST_CHECK(before_detach.prefill_reached);
+    TEST_CHECK(before_detach.queued_samples >= 64U);
+
+    capture.detach();
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const auto after_detach = epoch->snapshot();
+    TEST_CHECK(after_detach.queued_samples == before_detach.queued_samples);
+
+    TEST_CHECK(capture.stop(error));
+    TEST_CHECK(!capture.running());
+#endif
+}
+
 void test_capture_requires_running_backend()
 {
     tx_audio_capture capture;
@@ -68,6 +97,7 @@ void test_capture_requires_running_backend()
 int main()
 {
     test_router_epoch_isolation();
+    test_persistent_null_capture();
     test_capture_requires_running_backend();
     return 0;
 }
