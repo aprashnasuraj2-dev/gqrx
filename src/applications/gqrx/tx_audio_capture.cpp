@@ -98,6 +98,7 @@ bool tx_audio_capture::start(const std::string &device,
     if (d_running)
         return true;
 
+    bool start_attempted = false;
     try
     {
         d_top = gr::make_top_block("gqrx tx audio capture");
@@ -106,24 +107,46 @@ bool tx_audio_capture::start(const std::string &device,
             device,
             false);
         d_top->connect(d_source, 0, d_router, 0);
+
+        // start() may throw after scheduler side effects. Remember the attempt
+        // so failure cleanup does not drop the last graph reference while a
+        // capture scheduler could still be live.
+        start_attempted = true;
         d_top->start();
         d_running = true;
         return true;
     }
     catch (const std::exception &exception)
     {
-        d_top.reset();
-        d_source.reset();
         error = std::string("TX microphone capture start failed: ") +
                 exception.what();
     }
     catch (...)
     {
-        d_top.reset();
-        d_source.reset();
         error = "TX microphone capture start failed with a non-standard exception";
     }
 
+    if (start_attempted && d_top)
+    {
+        try
+        {
+            d_top->stop();
+            d_top->wait();
+        }
+        catch (const std::exception &exception)
+        {
+            error += std::string("; capture cleanup failed: ") +
+                     exception.what();
+        }
+        catch (...)
+        {
+            error += "; capture cleanup failed with a non-standard exception";
+        }
+    }
+
+    d_running = false;
+    d_source.reset();
+    d_top.reset();
     return false;
 }
 
