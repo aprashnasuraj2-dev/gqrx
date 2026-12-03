@@ -109,11 +109,9 @@ bool tx_audio_capture::start(const std::string &device,
                              std::string &error)
 {
     error.clear();
-    if (d_running)
-        return true;
 
     // A previous start/stop failure may have left scheduler side effects.
-    // Retry cleanup before replacing the retained graph with a new one.
+    // Retry cleanup before treating the capture as reusable or replacing it.
     if (d_cleanup_pending)
     {
         std::string cleanup_error;
@@ -125,6 +123,9 @@ bool tx_audio_capture::start(const std::string &device,
             return false;
         }
     }
+
+    if (d_running)
+        return true;
 
     bool start_attempted = false;
     try
@@ -247,7 +248,9 @@ void tx_audio_capture::wait_graph()
 
 bool tx_audio_capture::running() const
 {
-    return d_running;
+    // Cleanup-pending means scheduler state is uncertain, even if the last
+    // confirmed healthy capture had previously been marked running.
+    return d_running && !d_cleanup_pending;
 }
 
 bool tx_audio_capture::attach(const tx_audio_epoch_state_sptr &epoch,

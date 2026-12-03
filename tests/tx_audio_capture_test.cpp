@@ -110,6 +110,7 @@ public:
     int start_calls = 0;
     int stop_calls = 0;
     int wait_calls = 0;
+    bool fail_next_stop = false;
 
 protected:
     void start_graph() override
@@ -122,8 +123,11 @@ protected:
     void stop_graph() override
     {
         ++stop_calls;
-        if (stop_calls == 1)
+        if (stop_calls == 1 || fail_next_stop)
+        {
+            fail_next_stop = false;
             throw std::runtime_error("synthetic capture cleanup failure");
+        }
     }
 
     void wait_graph() override
@@ -156,9 +160,25 @@ void test_failed_start_retains_graph_until_cleanup_retry()
     TEST_CHECK(capture.wait_calls == 1);
     TEST_CHECK(capture.running());
 
-    TEST_CHECK(capture.stop(error));
+    // A stop failure on an otherwise-running capture must immediately make
+    // running() false. The next start must retry cleanup before reusing or
+    // replacing the graph, even when the requested device string is unchanged.
+    capture.fail_next_stop = true;
+    TEST_CHECK(!capture.stop(error));
+    TEST_CHECK(error.find("synthetic capture cleanup failure") != std::string::npos);
     TEST_CHECK(capture.stop_calls == 3);
+    TEST_CHECK(capture.wait_calls == 1);
+    TEST_CHECK(!capture.running());
+
+    TEST_CHECK(capture.start("null", error));
+    TEST_CHECK(capture.start_calls == 3);
+    TEST_CHECK(capture.stop_calls == 4);
     TEST_CHECK(capture.wait_calls == 2);
+    TEST_CHECK(capture.running());
+
+    TEST_CHECK(capture.stop(error));
+    TEST_CHECK(capture.stop_calls == 5);
+    TEST_CHECK(capture.wait_calls == 3);
     TEST_CHECK(!capture.running());
 }
 #endif
