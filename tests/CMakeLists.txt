@@ -7,7 +7,10 @@ target_include_directories(gqrx_tx_foundation_test PRIVATE
     ${CMAKE_SOURCE_DIR}/src
     ${GNURADIO_OSMOSDR_INCLUDE_DIRS}
 )
-target_link_libraries(gqrx_tx_foundation_test PRIVATE ${GNURADIO_OSMOSDR_LIBRARIES})
+target_link_libraries(gqrx_tx_foundation_test PRIVATE
+    ${GNURADIO_OSMOSDR_LIBRARIES}
+    gnuradio::gnuradio-blocks
+)
 if(Qt6_FOUND)
     set_property(TARGET gqrx_tx_foundation_test PROPERTY CXX_STANDARD 17)
 else()
