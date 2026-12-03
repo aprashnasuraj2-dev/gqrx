@@ -59,10 +59,12 @@ private:
 };
 
 /**
- * Application-lifetime microphone capture graph.
+ * Microphone capture graph whose teardown is outside the RF-off transition.
  *
- * stop() is an application-shutdown operation and may depend on backend
- * behavior. PTT RF-off never calls it; PTT only uses the router attachment.
+ * Capture is opened before RX ownership changes and may remain running during
+ * one TX epoch. After RX has been restored, the worker may stop this graph to
+ * release the microphone. PTT RF-off itself only detaches the router epoch and
+ * never waits for audio-backend teardown.
  */
 class tx_audio_capture : public tx_audio_feed
 {
