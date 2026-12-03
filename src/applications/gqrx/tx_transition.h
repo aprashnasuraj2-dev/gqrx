@@ -51,6 +51,7 @@ public:
     virtual acquire_result acquire_tx(std::string &error) = 0;
     virtual bool start_tx(std::string &error) = 0;
     virtual bool stop_tx(std::string &error) = 0;
+    virtual bool abort_tx(std::string &error) = 0;
     virtual bool release_tx(std::string &error) = 0;
     virtual acquire_result acquire_rx(std::string &error) = 0;
     virtual bool start_rx(std::string &error) = 0;
@@ -124,10 +125,20 @@ public:
         {
             const std::string primary = "start TX failed: " + error;
             std::string cleanup_error;
-            if (!call_bool(&tx_transition_ops::stop_tx, "stop TX cleanup", cleanup_error))
-                return enter_fault(primary + "; TX stop during cleanup failed: " + cleanup_error);
-            if (!call_bool(&tx_transition_ops::release_tx, "release TX cleanup", cleanup_error))
-                return enter_fault(primary + "; TX release during cleanup failed: " + cleanup_error);
+            const bool aborted =
+                call_bool(&tx_transition_ops::abort_tx, "abort TX cleanup", cleanup_error);
+            const std::string abort_error = cleanup_error;
+            const bool released =
+                call_bool(&tx_transition_ops::release_tx, "release TX cleanup", cleanup_error);
+            if (!aborted)
+                return enter_fault(primary + "; TX abort during cleanup failed: " +
+                                   abort_error +
+                                   (released ? std::string()
+                                             : "; TX release during cleanup failed: " +
+                                                   cleanup_error));
+            if (!released)
+                return enter_fault(primary + "; TX release during cleanup failed: " +
+                                   cleanup_error);
             return recover_rx(primary);
         }
 
@@ -149,7 +160,29 @@ public:
         std::string error;
 
         if (!call_bool(&tx_transition_ops::stop_tx, "stop TX", error))
-            return enter_fault("stop TX failed; RF state is uncertain: " + error);
+        {
+            const std::string primary =
+                "stop TX failed; RF state is uncertain: " + error;
+            std::string cleanup_error;
+            const bool aborted =
+                call_bool(&tx_transition_ops::abort_tx, "abort TX cleanup", cleanup_error);
+            const std::string abort_error = cleanup_error;
+            const bool released =
+                call_bool(&tx_transition_ops::release_tx, "release TX cleanup", cleanup_error);
+
+            if (!aborted)
+                return enter_fault(primary + "; TX abort cleanup failed: " +
+                                   abort_error +
+                                   (released ? std::string()
+                                             : "; TX release cleanup failed: " +
+                                                   cleanup_error));
+            if (!released)
+                return enter_fault(primary + "; TX release cleanup failed: " +
+                                   cleanup_error);
+
+            return enter_fault(
+                primary + "; TX was emergency-aborted and released; RX was not reacquired");
+        }
         if (!call_bool(&tx_transition_ops::release_tx, "release TX", error))
             return enter_fault("release TX failed; hardware ownership is uncertain: " + error);
 

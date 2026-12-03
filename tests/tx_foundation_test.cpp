@@ -153,6 +153,7 @@ struct fake_ops : tx_transition_ops
         acquire_tx,
         start_tx,
         stop_tx,
+        abort_tx,
         release_tx,
         acquire_rx,
         start_rx
@@ -277,6 +278,14 @@ struct fake_ops : tx_transition_ops
             throw_after_effect = op::none;
             throw std::runtime_error("injected post-effect exception");
         }
+        return true;
+    }
+
+    bool abort_tx(std::string &error) override
+    {
+        if (!allow(op::abort_tx, error))
+            return false;
+        tx_running = false;
         return true;
     }
 
@@ -455,6 +464,22 @@ static void test_boolean_failures()
         TEST_CHECK(!transition.key(1));
         TEST_CHECK(transition.current_state() == tx_transition::state::fault);
         TEST_CHECK(transition.owner() == 1);
+        invariant(operations);
+    }
+
+    {
+        fake_ops operations;
+        tx_transition transition(operations);
+        TEST_CHECK(transition.key(1));
+        operations.fail_first = fake_ops::op::stop_tx;
+        TEST_CHECK(!transition.unkey(1));
+        TEST_CHECK(transition.current_state() == tx_transition::state::fault);
+        TEST_CHECK(operations.count(fake_ops::op::abort_tx) == 1U);
+        TEST_CHECK(operations.count(fake_ops::op::release_tx) == 1U);
+        TEST_CHECK(!operations.tx_running);
+        TEST_CHECK(!operations.tx_owned);
+        TEST_CHECK(operations.count(fake_ops::op::acquire_rx) == 0U);
+        TEST_CHECK(transition.last_error().find("emergency-aborted") != std::string::npos);
         invariant(operations);
     }
 
