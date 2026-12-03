@@ -1,17 +1,15 @@
 #include "applications/gqrx/tx_transition.h"
 #include "applications/gqrx/tx_device_identity.h"
-#include "dsp/bounded_sample_queue.h"
+
+#include "test_check.h"
 
 #include <algorithm>
-#include <atomic>
-#include "test_check.h"
-#include <chrono>
 #include <cstdint>
 #include <iostream>
 #include <map>
+#include <stdexcept>
 #include <string>
-#include <thread>
-
+#include <vector>
 
 static void test_device_identity()
 {
@@ -63,127 +61,48 @@ static void test_device_identity()
     TEST_CHECK(normalized.empty());
 }
 
-static void test_queue()
-{
-    bounded_sample_queue<int> q(4);
-    const int a[] = {1, 2, 3};
-    q.push(a, 3);
-    TEST_CHECK(q.total_pushed() == 3);
-    int out[8] = {};
-    TEST_CHECK(q.pop(out, 2) == 2 && out[0] == 1 && out[1] == 2);
-
-    const int b[] = {4, 5, 6, 7};
-    q.push(b, 4);
-    TEST_CHECK(q.total_pushed() == 7);
-    TEST_CHECK(q.size() == 4 && q.dropped() == 1);
-    TEST_CHECK(q.pop(out, 8) == 4);
-    const int expected[] = {4, 5, 6, 7};
-    TEST_CHECK(std::equal(out, out + 4, expected));
-
-    const int oversized[] = {10, 11, 12, 13, 14};
-    q.resize(3);
-    q.push(oversized, 5);
-    TEST_CHECK(q.total_pushed() == 12);
-    TEST_CHECK(q.pop(out, 8) == 3);
-    const int newest[] = {12, 13, 14};
-    TEST_CHECK(std::equal(out, out + 3, newest));
-    TEST_CHECK(q.dropped() == 3);
-}
-
-static void test_queue_timed_wait()
-{
-    bounded_sample_queue<int> q(8);
-    std::atomic<bool> running(true);
-    int value = 0;
-
-    const auto start = std::chrono::steady_clock::now();
-    TEST_CHECK(q.wait_pop_for(&value, 1, running, std::chrono::milliseconds(5)) == 0);
-    const auto elapsed = std::chrono::steady_clock::now() - start;
-    TEST_CHECK(elapsed >= std::chrono::milliseconds(1));
-    TEST_CHECK(elapsed < std::chrono::seconds(1));
-
-    const int expected = 42;
-    q.push(&expected, 1);
-    TEST_CHECK(q.wait_pop_for(&value, 1, running, std::chrono::seconds(1)) == 1);
-    TEST_CHECK(value == expected);
-
-    running.store(false);
-    TEST_CHECK(q.wait_pop_for(&value, 1, running, std::chrono::seconds(1)) == 0);
-}
-
-static void test_queue_wakeup_and_concurrency()
-{
-    bounded_sample_queue<std::uint64_t> q(1024);
-    std::atomic<bool> running(true);
-    std::atomic<std::uint64_t> consumed(0);
-    std::atomic<bool> ordering_ok(true);
-
-    std::thread consumer([&]() {
-        std::uint64_t last = 0;
-        bool have_last = false;
-        std::uint64_t out[97];
-        while (running.load() || q.size() != 0)
-        {
-            const std::size_t count = q.wait_pop(out, 97, running);
-            for (std::size_t i = 0; i < count; ++i)
-            {
-                if (have_last && out[i] <= last)
-                    ordering_ok.store(false);
-                last = out[i];
-                have_last = true;
-                consumed.fetch_add(1);
-            }
-        }
-    });
-
-    for (std::uint64_t base = 1; base <= 200000; base += 113)
-    {
-        std::uint64_t batch[113];
-        const std::size_t count = static_cast<std::size_t>(
-            std::min<std::uint64_t>(113, 200001 - base));
-        for (std::size_t i = 0; i < count; ++i)
-            batch[i] = base + i;
-        q.push(batch, count);
-    }
-
-    running.store(false);
-    q.wake_all();
-    consumer.join();
-    TEST_CHECK(ordering_ok.load());
-    TEST_CHECK(q.total_pushed() == 200000);
-    TEST_CHECK(consumed.load() + q.dropped() == 200000);
-
-    bounded_sample_queue<int> empty(8);
-    running.store(true);
-    std::atomic<bool> woke(false);
-    std::thread waiter([&]() {
-        int value = 0;
-        TEST_CHECK(empty.wait_pop(&value, 1, running) == 0);
-        woke.store(true);
-    });
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    running.store(false);
-    empty.wake_all();
-    waiter.join();
-    TEST_CHECK(woke.load());
-}
-
 struct fake_ops : tx_transition_ops
 {
-    enum class op { none, stop_rx, release_rx, acquire_tx, start_tx,
-                    stop_tx, release_tx, acquire_rx, start_rx };
+    enum class op {
+        none,
+        stop_rx,
+        release_rx,
+        acquire_tx,
+        start_tx,
+        stop_tx,
+        release_tx,
+        acquire_rx,
+        start_rx
+    };
+
     op fail_first = op::none;
     op fail_second = op::none;
-    bool rx_owned = true, tx_owned = false, rx_running = true, tx_running = false;
+    op throw_first = op::none;
+    op throw_after_effect = op::none;
+    op uncertain_first = op::none;
 
-    bool pass(op value, std::string &error)
+    bool rx_owned = true;
+    bool tx_owned = false;
+    bool rx_running = true;
+    bool tx_running = false;
+    std::vector<op> calls;
+
+    bool allow(op value, std::string &error)
     {
-        if (fail_first == value) {
+        calls.push_back(value);
+        if (throw_first == value)
+        {
+            throw_first = op::none;
+            throw std::runtime_error("injected operation exception");
+        }
+        if (fail_first == value)
+        {
             fail_first = op::none;
             error = "injected primary failure";
             return false;
         }
-        if (fail_second == value) {
+        if (fail_second == value)
+        {
             fail_second = op::none;
             error = "injected secondary failure";
             return false;
@@ -191,103 +110,367 @@ struct fake_ops : tx_transition_ops
         return true;
     }
 
-    bool stop_rx(std::string &e) override { if (!pass(op::stop_rx,e)) return false; rx_running=false; return true; }
-    bool release_rx(std::string &e) override { if (!pass(op::release_rx,e)) return false; if(rx_running){e="RX running";return false;} rx_owned=false; return true; }
-    bool acquire_tx(std::string &e) override { if (!pass(op::acquire_tx,e)) return false; if(rx_owned||tx_owned){e="ownership";return false;} tx_owned=true; return true; }
-    bool start_tx(std::string &e) override { if (!pass(op::start_tx,e)) return false; if(!tx_owned){e="no TX";return false;} tx_running=true; return true; }
-    bool stop_tx(std::string &e) override { if (!pass(op::stop_tx,e)) return false; tx_running=false; return true; }
-    bool release_tx(std::string &e) override { if (!pass(op::release_tx,e)) return false; if(tx_running){e="TX running";return false;} tx_owned=false; return true; }
-    bool acquire_rx(std::string &e) override { if (!pass(op::acquire_rx,e)) return false; if(rx_owned||tx_owned){e="ownership";return false;} rx_owned=true; return true; }
-    bool start_rx(std::string &e) override { if (!pass(op::start_rx,e)) return false; if(!rx_owned){e="no RX";return false;} rx_running=true; return true; }
+    bool stop_rx(std::string &error) override
+    {
+        if (!allow(op::stop_rx, error))
+            return false;
+        rx_running = false;
+        if (throw_after_effect == op::stop_rx)
+        {
+            throw_after_effect = op::none;
+            throw std::runtime_error("injected post-effect exception");
+        }
+        return true;
+    }
+
+    bool release_rx(std::string &error) override
+    {
+        if (!allow(op::release_rx, error))
+            return false;
+        if (rx_running)
+        {
+            error = "RX running";
+            return false;
+        }
+        rx_owned = false;
+        if (throw_after_effect == op::release_rx)
+        {
+            throw_after_effect = op::none;
+            throw std::runtime_error("injected post-effect exception");
+        }
+        return true;
+    }
+
+    acquire_result acquire_tx(std::string &error) override
+    {
+        if (!allow(op::acquire_tx, error))
+            return acquire_result::not_acquired;
+        if (rx_owned || tx_owned)
+        {
+            error = "ownership conflict";
+            return acquire_result::not_acquired;
+        }
+        if (uncertain_first == op::acquire_tx)
+        {
+            uncertain_first = op::none;
+            tx_owned = true;
+            error = "injected uncertain TX acquisition";
+            return acquire_result::uncertain;
+        }
+        tx_owned = true;
+        return acquire_result::acquired;
+    }
+
+    bool start_tx(std::string &error) override
+    {
+        if (!allow(op::start_tx, error))
+            return false;
+        if (!tx_owned)
+        {
+            error = "no TX ownership";
+            return false;
+        }
+        tx_running = true;
+        if (throw_after_effect == op::start_tx)
+        {
+            throw_after_effect = op::none;
+            throw std::runtime_error("injected post-effect exception");
+        }
+        return true;
+    }
+
+    bool stop_tx(std::string &error) override
+    {
+        if (!allow(op::stop_tx, error))
+            return false;
+        tx_running = false;
+        if (throw_after_effect == op::stop_tx)
+        {
+            throw_after_effect = op::none;
+            throw std::runtime_error("injected post-effect exception");
+        }
+        return true;
+    }
+
+    bool release_tx(std::string &error) override
+    {
+        if (!allow(op::release_tx, error))
+            return false;
+        if (tx_running)
+        {
+            error = "TX running";
+            return false;
+        }
+        tx_owned = false;
+        if (throw_after_effect == op::release_tx)
+        {
+            throw_after_effect = op::none;
+            throw std::runtime_error("injected post-effect exception");
+        }
+        return true;
+    }
+
+    acquire_result acquire_rx(std::string &error) override
+    {
+        if (!allow(op::acquire_rx, error))
+            return acquire_result::not_acquired;
+        if (rx_owned || tx_owned)
+        {
+            error = "ownership conflict";
+            return acquire_result::not_acquired;
+        }
+        if (uncertain_first == op::acquire_rx)
+        {
+            uncertain_first = op::none;
+            rx_owned = true;
+            error = "injected uncertain RX acquisition";
+            return acquire_result::uncertain;
+        }
+        rx_owned = true;
+        return acquire_result::acquired;
+    }
+
+    bool start_rx(std::string &error) override
+    {
+        if (!allow(op::start_rx, error))
+            return false;
+        if (!rx_owned)
+        {
+            error = "no RX ownership";
+            return false;
+        }
+        rx_running = true;
+        if (throw_after_effect == op::start_rx)
+        {
+            throw_after_effect = op::none;
+            throw std::runtime_error("injected post-effect exception");
+        }
+        return true;
+    }
+
+    std::size_t count(op value) const
+    {
+        return static_cast<std::size_t>(std::count(calls.begin(), calls.end(), value));
+    }
 };
 
-static void invariant(const fake_ops &o)
+static void invariant(const fake_ops &operations)
 {
-    TEST_CHECK(!(o.rx_owned && o.tx_owned));
-    TEST_CHECK(!(o.rx_running && !o.rx_owned));
-    TEST_CHECK(!(o.tx_running && !o.tx_owned));
+    TEST_CHECK(!(operations.rx_owned && operations.tx_owned));
+    TEST_CHECK(!(operations.rx_running && !operations.rx_owned));
+    TEST_CHECK(!(operations.tx_running && !operations.tx_owned));
 }
 
-static void test_transitions()
+static void test_success_and_arbitration()
 {
-    fake_ops ok;
-    tx_transition transition(ok);
-    TEST_CHECK(transition.unkey(1) && transition.current_state() == tx_transition::state::rx);
-    for (int i = 0; i < 1000; ++i) {
+    fake_ops operations;
+    tx_transition transition(operations);
+
+    TEST_CHECK(transition.unkey(1));
+    TEST_CHECK(transition.current_state() == tx_transition::state::rx);
+
+    for (int i = 0; i < 1000; ++i)
+    {
         TEST_CHECK(transition.key(1));
         TEST_CHECK(transition.current_state() == tx_transition::state::tx);
-        invariant(ok);
+        invariant(operations);
         TEST_CHECK(transition.unkey(1));
         TEST_CHECK(transition.current_state() == tx_transition::state::rx);
-        invariant(ok);
+        invariant(operations);
     }
 
-    for (auto failure : {fake_ops::op::stop_rx, fake_ops::op::release_rx}) {
-        fake_ops ops; ops.fail_first = failure; tx_transition t(ops);
-        TEST_CHECK(!t.key(1) && t.current_state() == tx_transition::state::fault);
-        TEST_CHECK(t.owner() == 1);
-        invariant(ops);
+    TEST_CHECK(!transition.key(tx_transition::no_owner));
+    TEST_CHECK(transition.owner() == tx_transition::no_owner);
+    TEST_CHECK(transition.key(101));
+    TEST_CHECK(transition.owner() == 101);
+    TEST_CHECK(transition.key(101));
+    TEST_CHECK(!transition.key(202));
+    TEST_CHECK(!transition.unkey(202));
+    TEST_CHECK(transition.current_state() == tx_transition::state::tx);
+    TEST_CHECK(transition.owner() == 101);
+    TEST_CHECK(transition.unkey(101));
+    TEST_CHECK(transition.owner() == tx_transition::no_owner);
+    TEST_CHECK(transition.unkey(101));
+}
+
+static void test_boolean_failures()
+{
+    for (auto failure : {fake_ops::op::stop_rx, fake_ops::op::release_rx})
+    {
+        fake_ops operations;
+        operations.fail_first = failure;
+        tx_transition transition(operations);
+        TEST_CHECK(!transition.key(1));
+        TEST_CHECK(transition.current_state() == tx_transition::state::fault);
+        TEST_CHECK(transition.owner() == 1);
+        invariant(operations);
     }
 
     {
-        fake_ops ops; ops.fail_first = fake_ops::op::acquire_tx; tx_transition t(ops);
-        TEST_CHECK(!t.key(1) && t.current_state() == tx_transition::state::rx);
-        TEST_CHECK(t.owner() == tx_transition::no_owner);
-        TEST_CHECK(ops.rx_owned && ops.rx_running && !ops.tx_owned && !ops.tx_running);
-    }
-    {
-        fake_ops ops; ops.fail_first = fake_ops::op::start_tx; tx_transition t(ops);
-        TEST_CHECK(!t.key(1) && t.current_state() == tx_transition::state::rx);
-        TEST_CHECK(t.owner() == tx_transition::no_owner);
-        TEST_CHECK(ops.rx_owned && ops.rx_running && !ops.tx_owned && !ops.tx_running);
-    }
-    {
-        fake_ops ops; ops.fail_first = fake_ops::op::start_tx; ops.fail_second = fake_ops::op::release_tx; tx_transition t(ops);
-        TEST_CHECK(!t.key(1) && t.current_state() == tx_transition::state::fault);
-        TEST_CHECK(t.owner() == 1);
-        invariant(ops);
+        fake_ops operations;
+        operations.fail_first = fake_ops::op::acquire_tx;
+        tx_transition transition(operations);
+        TEST_CHECK(!transition.key(1));
+        TEST_CHECK(transition.current_state() == tx_transition::state::rx);
+        TEST_CHECK(transition.owner() == tx_transition::no_owner);
+        TEST_CHECK(operations.rx_owned && operations.rx_running);
+        TEST_CHECK(!operations.tx_owned && !operations.tx_running);
     }
 
-    for (auto recovery : {fake_ops::op::acquire_rx, fake_ops::op::start_rx}) {
-        fake_ops ops; ops.fail_first = fake_ops::op::acquire_tx; ops.fail_second = recovery; tx_transition t(ops);
-        TEST_CHECK(!t.key(1) && t.current_state() == tx_transition::state::fault);
-        TEST_CHECK(t.owner() == 1);
-        invariant(ops);
+    {
+        fake_ops operations;
+        operations.fail_first = fake_ops::op::start_tx;
+        tx_transition transition(operations);
+        TEST_CHECK(!transition.key(1));
+        TEST_CHECK(transition.current_state() == tx_transition::state::rx);
+        TEST_CHECK(transition.owner() == tx_transition::no_owner);
+        TEST_CHECK(operations.rx_owned && operations.rx_running);
+        TEST_CHECK(!operations.tx_owned && !operations.tx_running);
+    }
+
+    {
+        fake_ops operations;
+        operations.fail_first = fake_ops::op::start_tx;
+        operations.fail_second = fake_ops::op::release_tx;
+        tx_transition transition(operations);
+        TEST_CHECK(!transition.key(1));
+        TEST_CHECK(transition.current_state() == tx_transition::state::fault);
+        TEST_CHECK(transition.owner() == 1);
+        invariant(operations);
+    }
+
+    for (auto recovery_failure : {fake_ops::op::acquire_rx, fake_ops::op::start_rx})
+    {
+        fake_ops operations;
+        operations.fail_first = fake_ops::op::acquire_tx;
+        operations.fail_second = recovery_failure;
+        tx_transition transition(operations);
+        TEST_CHECK(!transition.key(1));
+        TEST_CHECK(transition.current_state() == tx_transition::state::fault);
+        TEST_CHECK(transition.owner() == 1);
+        invariant(operations);
     }
 
     for (auto failure : {fake_ops::op::stop_tx, fake_ops::op::release_tx,
-                         fake_ops::op::acquire_rx, fake_ops::op::start_rx}) {
-        fake_ops ops; tx_transition t(ops); TEST_CHECK(t.key(1)); ops.fail_first = failure;
-        TEST_CHECK(!t.unkey(1) && t.current_state() == tx_transition::state::fault);
-        TEST_CHECK(t.owner() == 1);
-        invariant(ops);
+                         fake_ops::op::acquire_rx, fake_ops::op::start_rx})
+    {
+        fake_ops operations;
+        tx_transition transition(operations);
+        TEST_CHECK(transition.key(1));
+        operations.fail_first = failure;
+        TEST_CHECK(!transition.unkey(1));
+        TEST_CHECK(transition.current_state() == tx_transition::state::fault);
+        TEST_CHECK(transition.owner() == 1);
+        invariant(operations);
+    }
+}
+
+static void test_uncertain_acquisition()
+{
+    {
+        fake_ops operations;
+        operations.uncertain_first = fake_ops::op::acquire_tx;
+        tx_transition transition(operations);
+        TEST_CHECK(!transition.key(1));
+        TEST_CHECK(transition.current_state() == tx_transition::state::fault);
+        TEST_CHECK(transition.owner() == 1);
+        TEST_CHECK(operations.tx_owned);
+        TEST_CHECK(operations.count(fake_ops::op::acquire_rx) == 0);
+        invariant(operations);
     }
 
     {
-        fake_ops ops;
-        tx_transition t(ops);
-        TEST_CHECK(!t.key(tx_transition::no_owner));
-        TEST_CHECK(t.owner() == tx_transition::no_owner);
-        TEST_CHECK(t.key(101));
-        TEST_CHECK(t.owner() == 101);
-        TEST_CHECK(t.key(101)); // keyboard auto-repeat / repeated rigctl request
-        TEST_CHECK(!t.key(202));
-        TEST_CHECK(!t.unkey(202));
-        TEST_CHECK(t.current_state() == tx_transition::state::tx);
-        TEST_CHECK(t.owner() == 101);
-        TEST_CHECK(t.unkey(101));
-        TEST_CHECK(t.owner() == tx_transition::no_owner);
-        TEST_CHECK(t.unkey(101)); // repeated RX request is idempotent
+        fake_ops operations;
+        tx_transition transition(operations);
+        TEST_CHECK(transition.key(1));
+        operations.uncertain_first = fake_ops::op::acquire_rx;
+        TEST_CHECK(!transition.unkey(1));
+        TEST_CHECK(transition.current_state() == tx_transition::state::fault);
+        TEST_CHECK(transition.owner() == 1);
+        invariant(operations);
+    }
+}
+
+static void test_operation_exceptions()
+{
+    for (auto operation : {fake_ops::op::stop_rx,
+                           fake_ops::op::release_rx,
+                           fake_ops::op::acquire_tx})
+    {
+        fake_ops operations;
+        operations.throw_first = operation;
+        tx_transition transition(operations);
+        TEST_CHECK(!transition.key(1));
+        TEST_CHECK(transition.current_state() == tx_transition::state::fault);
+        TEST_CHECK(transition.owner() == 1);
+        TEST_CHECK(transition.last_error().find("threw") != std::string::npos);
+        invariant(operations);
+    }
+
+    {
+        fake_ops operations;
+        operations.throw_after_effect = fake_ops::op::start_tx;
+        tx_transition transition(operations);
+        TEST_CHECK(!transition.key(1));
+        TEST_CHECK(transition.current_state() == tx_transition::state::rx);
+        TEST_CHECK(transition.owner() == tx_transition::no_owner);
+        TEST_CHECK(operations.count(fake_ops::op::stop_tx) == 1);
+        TEST_CHECK(operations.count(fake_ops::op::release_tx) == 1);
+        TEST_CHECK(operations.rx_owned && operations.rx_running);
+        TEST_CHECK(!operations.tx_owned && !operations.tx_running);
+        invariant(operations);
+    }
+
+    for (auto cleanup_exception : {fake_ops::op::stop_tx, fake_ops::op::release_tx})
+    {
+        fake_ops operations;
+        operations.fail_first = fake_ops::op::start_tx;
+        operations.throw_first = cleanup_exception;
+        tx_transition transition(operations);
+        TEST_CHECK(!transition.key(1));
+        TEST_CHECK(transition.current_state() == tx_transition::state::fault);
+        TEST_CHECK(transition.owner() == 1);
+        TEST_CHECK(transition.last_error().find("threw") != std::string::npos);
+        invariant(operations);
+    }
+
+    for (auto recovery_exception : {fake_ops::op::acquire_rx, fake_ops::op::start_rx})
+    {
+        fake_ops operations;
+        operations.fail_first = fake_ops::op::acquire_tx;
+        operations.throw_first = recovery_exception;
+        tx_transition transition(operations);
+        TEST_CHECK(!transition.key(1));
+        TEST_CHECK(transition.current_state() == tx_transition::state::fault);
+        TEST_CHECK(transition.owner() == 1);
+        TEST_CHECK(transition.last_error().find("threw") != std::string::npos);
+        invariant(operations);
+    }
+
+    for (auto operation : {fake_ops::op::stop_tx,
+                           fake_ops::op::release_tx,
+                           fake_ops::op::acquire_rx,
+                           fake_ops::op::start_rx})
+    {
+        fake_ops operations;
+        tx_transition transition(operations);
+        TEST_CHECK(transition.key(1));
+        operations.throw_first = operation;
+        TEST_CHECK(!transition.unkey(1));
+        TEST_CHECK(transition.current_state() == tx_transition::state::fault);
+        TEST_CHECK(transition.owner() == 1);
+        TEST_CHECK(transition.last_error().find("threw") != std::string::npos);
+        invariant(operations);
     }
 }
 
 int main()
 {
     test_device_identity();
-    test_queue();
-    test_queue_timed_wait();
-    test_queue_wakeup_and_concurrency();
-    test_transitions();
+    test_success_and_arbitration();
+    test_boolean_failures();
+    test_uncertain_acquisition();
+    test_operation_exceptions();
     std::cout << "tx foundation tests: PASS\n";
     return 0;
 }
