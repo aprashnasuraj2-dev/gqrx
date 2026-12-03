@@ -55,3 +55,25 @@ else()
 endif()
 
 add_test(NAME gqrx_tx_modulator_test COMMAND gqrx_tx_modulator_test)
+
+add_executable(gqrx_tx_baseband_test
+    tx_baseband_test.cpp
+    ${CMAKE_SOURCE_DIR}/src/dsp/tx_baseband.cpp
+    ${CMAKE_SOURCE_DIR}/src/dsp/tx_modulator.cpp
+    ${CMAKE_SOURCE_DIR}/src/dsp/resampler_xx.cpp
+)
+target_include_directories(gqrx_tx_baseband_test PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_CURRENT_SOURCE_DIR}
+)
+target_link_libraries(gqrx_tx_baseband_test PRIVATE
+    gnuradio::gnuradio-blocks
+    gnuradio::gnuradio-filter
+)
+if(Qt6_FOUND)
+    set_property(TARGET gqrx_tx_baseband_test PROPERTY CXX_STANDARD 17)
+else()
+    set_property(TARGET gqrx_tx_baseband_test PROPERTY CXX_STANDARD 14)
+endif()
+
+add_test(NAME gqrx_tx_baseband_test COMMAND gqrx_tx_baseband_test)
