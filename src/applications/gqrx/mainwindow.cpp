@@ -992,6 +992,9 @@ void MainWindow::updateGainStages(bool read_from_device)
  */
 void MainWindow::setNewFrequency(qint64 rx_freq)
 {
+    if (d_tx_suspended)
+        return;
+
     auto hw_freq = (double)(rx_freq - d_lnb_lo) - rx->get_filter_offset();
     auto center_freq = rx_freq - (qint64)rx->get_filter_offset();
 
@@ -1567,6 +1570,9 @@ void MainWindow::setLnbLo(double freq_mhz)
 /** Select new antenna connector. */
 void MainWindow::setAntenna(const QString& antenna)
 {
+    if (d_tx_suspended)
+        return;
+
     qDebug() << "New antenna selected:" << antenna;
     rx->set_antenna(antenna.toStdString());
 }
@@ -1597,12 +1603,18 @@ void MainWindow::setFilterOffset(qint64 freq_hz)
  */
 void MainWindow::setGain(const QString& name, double gain)
 {
+    if (d_tx_suspended)
+        return;
+
     rx->set_gain(name.toStdString(), gain);
 }
 
 /** Enable / disable hardware AGC. */
 void MainWindow::setAutoGain(bool enabled)
 {
+    if (d_tx_suspended)
+        return;
+
     rx->set_auto_gain(enabled);
     if (!enabled)
         uiDockInputCtl->restoreManualGains();
@@ -1616,6 +1628,9 @@ void MainWindow::setAutoGain(bool enabled)
  */
 void MainWindow::setFreqCorr(double ppm)
 {
+    if (d_tx_suspended)
+        return;
+
     if (ppm < -200.0)
         ppm = -200.0;
     else if (ppm > 200.0)
@@ -1641,6 +1656,9 @@ void MainWindow::setDcCancel(bool enabled)
 /** Enable/disable automatic IQ balance. */
 void MainWindow::setIqBalance(bool enabled)
 {
+    if (d_tx_suspended)
+        return;
+
     try
     {
         rx->set_iq_balance(enabled);
@@ -2192,6 +2210,13 @@ void MainWindow::stopAudioStreaming()
 /** Start I/Q recording. */
 void MainWindow::startIqRecording(const QString& recdir, const QString& format)
 {
+    if (d_tx_suspended)
+    {
+        ui->statusBar->showMessage(
+            tr("I/Q recording cannot change while TX owns the SDR"), 5000);
+        return;
+    }
+
     qDebug() << __func__;
     // generate file name using date, time, rf freq in kHz and BW in Hz
     // gqrx_iq_yyyymmdd_hhmmss_freq_bw_fc.raw
@@ -2259,6 +2284,13 @@ void MainWindow::startIqRecording(const QString& recdir, const QString& format)
 /** Stop current I/Q recording. */
 void MainWindow::stopIqRecording()
 {
+    if (d_tx_suspended)
+    {
+        ui->statusBar->showMessage(
+            tr("I/Q recording cannot change while TX owns the SDR"), 5000);
+        return;
+    }
+
     qDebug() << __func__;
 
     if (rx->stop_iq_recording())
@@ -2269,6 +2301,13 @@ void MainWindow::stopIqRecording()
 
 void MainWindow::startIqPlayback(const QString& filename, float samprate, qint64 center_freq)
 {
+    if (d_tx_suspended)
+    {
+        ui->statusBar->showMessage(
+            tr("I/Q playback cannot change while TX owns the SDR"), 5000);
+        return;
+    }
+
     if (ui->actionDSP->isChecked())
     {
         // suspend DSP while we reload settings
@@ -2313,6 +2352,13 @@ void MainWindow::startIqPlayback(const QString& filename, float samprate, qint64
 
 void MainWindow::stopIqPlayback()
 {
+    if (d_tx_suspended)
+    {
+        ui->statusBar->showMessage(
+            tr("I/Q playback cannot change while TX owns the SDR"), 5000);
+        return;
+    }
+
     if (ui->actionDSP->isChecked())
     {
         // suspend DSP while we reload settings
