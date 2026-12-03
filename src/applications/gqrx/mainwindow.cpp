@@ -440,6 +440,18 @@ MainWindow::MainWindow(const QString& cfgfile, bool edit_conf, QWidget *parent) 
 
 MainWindow::~MainWindow()
 {
+    // Restore/dekey hardware before the receiver and TX dependencies are
+    // destroyed. Shutdown may wait on the audio backend, but this is outside
+    // the PTT RF-off path.
+    if (d_tx_thread && d_tx_thread->isRunning() && d_tx_worker)
+    {
+        QMetaObject::invokeMethod(
+            d_tx_worker, "requestShutdown", Qt::BlockingQueuedConnection);
+        d_tx_thread->quit();
+        d_tx_thread->wait();
+        d_tx_worker = nullptr;
+    }
+
     on_actionDSP_triggered(false);
 
     /* stop and delete timers */
@@ -487,6 +499,7 @@ MainWindow::~MainWindow()
     delete uiDockFft;
     delete uiDockInputCtl;
     delete uiDockRDS;
+    delete uiDockTx;
     delete rx;
     delete remote;
     delete qsvg_dummy;
@@ -706,6 +719,7 @@ bool MainWindow::loadConfig(const QString& cfgfile, bool check_crash,
     uiDockRxOpt->readSettings(m_settings);
     uiDockFft->readSettings(m_settings);
     uiDockAudio->readSettings(m_settings);
+    uiDockTx->readSettings(m_settings);
     dxc_options->readSettings(m_settings);
 
     {
@@ -755,6 +769,8 @@ bool MainWindow::loadConfig(const QString& cfgfile, bool check_crash,
        remote->start_server();
        ui->actionRemoteControl->setChecked(true);
     }
+
+    updateTxCapability();
 
     emit m_recent_config->configLoaded(m_settings->fileName());
 
@@ -832,6 +848,7 @@ void MainWindow::storeSession()
         uiDockRxOpt->saveSettings(m_settings);
         uiDockFft->saveSettings(m_settings);
         uiDockAudio->saveSettings(m_settings);
+        uiDockTx->saveSettings(m_settings);
 
         remote->saveSettings(m_settings);
         iq_tool->saveSettings(m_settings);
@@ -1049,6 +1066,8 @@ void MainWindow::setLnbLo(double freq_mhz)
         m_settings->remove("input/lnb_lo");
     else
         m_settings->setValue("input/lnb_lo", d_lnb_lo);
+
+    updateTxCapability();
 }
 
 /** Select new antenna connector. */
