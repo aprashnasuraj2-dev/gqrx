@@ -39,6 +39,7 @@
 #include "qtgui/dockfft.h"
 #include "qtgui/dockbookmarks.h"
 #include "qtgui/dockrds.h"
+#include "qtgui/docktxctl.h"
 #include "qtgui/afsk1200win.h"
 #include "qtgui/iq_tool.h"
 #include "qtgui/dxc_options.h"
@@ -46,6 +47,7 @@
 #include "applications/gqrx/recentconfig.h"
 #include "applications/gqrx/remote_control.h"
 #include "applications/gqrx/receiver.h"
+#include "applications/gqrx/tx_worker.h"
 
 namespace Ui {
     class MainWindow;  /*! The main window UI */
@@ -104,6 +106,7 @@ private:
     DockFft        *uiDockFft;
     DockBookmarks  *uiDockBookmarks;
     DockRDS        *uiDockRDS;
+    DockTxCtl      *uiDockTx;
 
     CIqTool        *iq_tool;
     DXCOptions     *dxc_options;
@@ -126,6 +129,17 @@ private:
 
     RemoteControl *remote;
 
+    QThread *d_tx_thread;
+    tx_worker *d_tx_worker;
+    bool d_tx_busy;
+    bool d_tx_suspended;
+    bool d_tx_fault;
+    bool d_tx_dec_timer_active;
+    bool d_tx_meter_timer_active;
+    bool d_tx_iq_fft_timer_active;
+    bool d_tx_audio_fft_timer_active;
+    bool d_tx_rds_timer_active;
+
     std::map<QString, QVariant> devList;
 
     // dummy widget to enforce linking to QtSvg
@@ -145,6 +159,9 @@ private:
     void rxOffsetZeroShortcut();
     void toggleFreezeShortcut();
     void toggleMarkers();
+    void updateTxCapability();
+    void suspendReceiverForTx();
+    void resumeReceiverAfterTx();
 
 private slots:
     /* RecentConfig */
@@ -199,6 +216,14 @@ private slots:
     void stopIqRecording();
     void startIqPlayback(const QString& filename, float samprate, qint64 center_freq);
     void stopIqPlayback();
+
+    /* transmit ownership */
+    void requestTxPtt(bool keyed);
+    void onTxTransitionFinished(quint64 owner,
+                                bool keyed,
+                                bool ok,
+                                int state,
+                                const QString &error);
     void seekIqFile(qint64 seek_pos);
 
     /* FFT settings */
