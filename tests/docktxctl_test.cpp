@@ -1,0 +1,115 @@
+#include "qtgui/docktxctl.h"
+#include "test_check.h"
+
+#include <QApplication>
+#include <QSettings>
+#include <QTemporaryDir>
+
+#include <cmath>
+
+namespace
+{
+
+bool close_to(double a, double b)
+{
+    return std::abs(a - b) < 0.011;
+}
+
+void test_default_disabled_and_capability_gate()
+{
+    QTemporaryDir dir;
+    TEST_CHECK(dir.isValid());
+
+    QSettings empty(dir.filePath("empty.ini"), QSettings::IniFormat);
+    DockTxCtl dock;
+    dock.readSettings(&empty);
+    TEST_CHECK(!dock.txEnabled());
+
+    int ptt_events = 0;
+    bool last_keyed = false;
+    QObject::connect(
+        &dock,
+        &DockTxCtl::pttRequested,
+        [&](bool keyed) {
+            ++ptt_events;
+            last_keyed = keyed;
+        });
+
+    dock.togglePtt();
+    TEST_CHECK(ptt_events == 0);
+
+    dock.setCapability(true, QString());
+    dock.togglePtt();
+    TEST_CHECK(ptt_events == 0); // still disabled by user policy
+}
+
+void test_settings_round_trip_and_ptt_gate()
+{
+    QTemporaryDir dir;
+    TEST_CHECK(dir.isValid());
+
+    QSettings source(dir.filePath("source.ini"), QSettings::IniFormat);
+    source.setValue("tx/enabled", true);
+    source.setValue("tx/mode", 1);
+    source.setValue("tx/mic_gain", 0.60);
+    source.setValue("tx/gain", 0.35);
+    source.setValue("tx/audio_device", "unit-test-input");
+    source.sync();
+
+    DockTxCtl dock;
+    dock.readSettings(&source);
+
+    TEST_CHECK(dock.txEnabled());
+    TEST_CHECK(dock.mode() == 1);
+    TEST_CHECK(close_to(dock.micGain(), 0.60));
+    TEST_CHECK(close_to(dock.txGain(), 0.35));
+    TEST_CHECK(dock.audioDevice() == QString("unit-test-input"));
+
+    int ptt_events = 0;
+    bool last_keyed = false;
+    QObject::connect(
+        &dock,
+        &DockTxCtl::pttRequested,
+        [&](bool keyed) {
+            ++ptt_events;
+            last_keyed = keyed;
+        });
+
+    // Enabled in settings is still insufficient until device capability is
+    // explicitly qualified.
+    dock.togglePtt();
+    TEST_CHECK(ptt_events == 0);
+
+    dock.setCapability(true, QString());
+    dock.togglePtt();
+    TEST_CHECK(ptt_events == 1);
+    TEST_CHECK(last_keyed);
+
+    dock.setBusy(true);
+    dock.togglePtt();
+    TEST_CHECK(ptt_events == 1);
+    dock.setBusy(false);
+
+    dock.setActive(false);
+
+    QSettings saved(dir.filePath("saved.ini"), QSettings::IniFormat);
+    dock.saveSettings(&saved);
+    saved.sync();
+
+    TEST_CHECK(saved.value("tx/enabled").toBool());
+    TEST_CHECK(saved.value("tx/mode").toInt() == 1);
+    TEST_CHECK(close_to(saved.value("tx/mic_gain").toDouble(), 0.60));
+    TEST_CHECK(close_to(saved.value("tx/gain").toDouble(), 0.35));
+    TEST_CHECK(saved.value("tx/audio_device").toString() ==
+               QString("unit-test-input"));
+}
+
+} // namespace
+
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+    test_default_disabled_and_capability_gate();
+    test_settings_round_trip_and_ptt_gate();
+    return 0;
+}
