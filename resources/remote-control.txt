@@ -23,11 +23,6 @@ Supported commands:
     Get audio gain [dB]
  L AF <gain>
     Set audio gain to <gain> [dB]
- l RFPOWER
-    Get normalized TX gain [0.0 ... 1.0].
- L RFPOWER <gain>
-    Set normalized TX gain [0.0 ... 1.0]. Rejected while TX is active,
-    switching, faulted, disabled, or unsupported.
  l MICGAIN
     Get normalized microphone gain [0.0 ... 1.0].
  L MICGAIN <gain>
@@ -120,3 +115,10 @@ Transmit safety notes:
    are not proven until the transmit sink is opened/configured.
  - Software tests do not validate RF cleanliness, hardware T/R latency, stale
    device buffers, or external filtering/amplification requirements.
+
+
+RFPOWER note:
+ Gqrx does not currently implement rigctl RFPOWER. The available gr-osmosdr
+ sink gain is a hardware gain control, not a calibrated RF output-power
+ percentage, so exposing it as Hamlib RFPOWER would be misleading. RFPOWER
+ queries/sets therefore return an unsupported error.
