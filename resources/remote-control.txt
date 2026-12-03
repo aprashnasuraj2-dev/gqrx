@@ -23,6 +23,16 @@ Supported commands:
     Get audio gain [dB]
  L AF <gain>
     Set audio gain to <gain> [dB]
+ l RFPOWER
+    Get normalized TX gain [0.0 ... 1.0].
+ L RFPOWER <gain>
+    Set normalized TX gain [0.0 ... 1.0]. Rejected while TX is active,
+    switching, faulted, disabled, or unsupported.
+ l MICGAIN
+    Get normalized microphone gain [0.0 ... 1.0].
+ L MICGAIN <gain>
+    Set normalized microphone gain [0.0 ... 1.0]. Rejected while TX is active,
+    switching, faulted, disabled, or unsupported.
  l <gain_name>_GAIN
     Get the value of the gain setting with the name <gain_name>
  L <gain_name>_GAIN <value>
